@@ -61,6 +61,7 @@ aa = library("aanl.lib");
 wt = library("wurlitables.lib");
 
 //****************************** Internal: helpers ******************************
+// The output k of a block, and the place k of a list
 _out(k, block) = block : ba.selector(k, outputs(block));
 _nth(k, list) = ba.take(k + 1, list);
 _sq(x) = x * x;
@@ -75,20 +76,24 @@ _through(f, points, x) = Y(0) + sum(i, outputs(points) / 2 - 1, (Y(i + 1) - Y(i)
   with { X(i) = _nth(2 * i, points); Y(i) = f(_nth(2 * i + 1, points)); };
 
 // A loop with an exit: runs C at most H times per sample, and stops when its last output is 0. This is the `repeat` of
-// https://github.com/sletz/faust-diff-ts808 (MIT); inside, a tick is an iteration.
+// https://github.com/sletz/faust-diff-ts808 (MIT); inside, a tick is an iteration. The inputs are H, then those of C, that keep their value
+// during the loop; the results are the outputs of the last iteration but the last one, that says whether to go on.
 _repeat(C) = (_, (ba.time + 1, si.bus(n))) : ondemand(shell) with {
   n = inputs(C);
   m = outputs(C) - 1;
+  // the time comes in with the inputs: where it changes, a sample begins, and C runs whatever it said before
   shell = (first, si.bus(n)) : (gated ~ (si.block(m), _)) : (si.bus(m), !) with {
     first = _ <: (_ != _');
     gated = ((_, _) : |), si.bus(n) : ondemand(C);
   };
 };
 
-// The inverse of a matrix of n x n signals, by rows. No pivot is looked for: this holds for the conductances of a circuit.
+// The inverse of a matrix of n x n signals, by rows: the method of Gauss and Jordan, a step for each row and column k. No pivot is looked
+// for: this holds for the conductances of a circuit.
 _inverse(n, matrix) = matrix : seq(k, n, si.bus(n * n) <: par(i, n, par(j, n, cell(k, i, j)))) with {
   cell(k, i, j) = pick(k, k), pick(i, j), pick(i, k), pick(k, j) : reduced(i == k, j == k);
   pick(i, j) = ba.selector(n * i + j, n * n);
+  // p: the pivot, a: this cell, b: the one of its row in the column k, c: the one of its column in the row k
   reduced = case {
     (1, 1) => \(p, a, b, c).(1 / p);
     (1, 0) => \(p, a, b, c).(a / p);
@@ -98,7 +103,8 @@ _inverse(n, matrix) = matrix : seq(k, n, si.bus(n * n) <: par(i, n, par(j, n, ce
 };
 
 //****************************** Internal: reed ******************************
-// Roots of the equation of a clamped bar that carries a mass at its tip, for this mass in parts of that of the bar.
+// Roots of the equation of a clamped bar that carries a mass at its tip, for this mass in parts of that of the bar: pairs of a mass and a
+// root, a line for each of the seven partials. Their frequencies are as the squares of these roots.
 _roots(0) = (0, 1.8751, 0.01, 1.8584, 0.05, 1.7920, 0.1, 1.7227, 0.15, 1.6625, 0.2, 1.6097, 0.3, 1.5201, 0.5, 1.3853);
 _roots(1) = (0, 4.6941, 0.01, 4.6849, 0.05, 4.6477, 0.1, 4.6024, 0.15, 4.5618, 0.2, 4.5254, 0.3, 4.4620, 0.5, 4.3601);
 _roots(2) = (0, 7.8548, 0.01, 7.8504, 0.05, 7.8316, 0.1, 7.8077, 0.15, 7.7859, 0.2, 7.7659, 0.3, 7.7310, 0.5, 7.6745);
@@ -110,6 +116,7 @@ _roots(6) = (0, 20.4204, 0.01, 20.4195, 0.05, 20.4158, 0.1, 20.4110, 0.15, 20.40
 // The mean of the shape of a mode over the last part `l` of the bar, against its value at the tip. The hyperbolic
 // functions are written so that their large parts, which cancel, are never computed.
 _meanAtTip(b, l) = min(1, abs((area(1) - area(1 - l)) / (l * shape(1)))) with {
+  // b: the root of the mode; x: a place on the bar, from 0 at the clamp to 1 at the tip; `area` is the integral of `shape`
   a = (sin(b) - cos(b) - exp(0 - b)) / (ma.sinh(b) + sin(b));
   shape(x) = 0.5 * (a * exp(b * x) + (2 - a) * exp(0 - b * x)) - cos(b * x) + (1 - a) * sin(b * x);
   area(x) = (0.5 * (a * exp(b * x) - (2 - a) * exp(0 - b * x)) - sin(b * x) - (1 - a) * cos(b * x)) / b;
@@ -133,7 +140,9 @@ _bandpass(on, b, a1, a2, x) = (tick ~ (_, _)) : (!, !, _) with {
 };
 
 //****************************** Internal: pickup ******************************
-// The four laws of the table, one after the other: where one starts in it, the height of its first point, its last interval.
+// The four laws of the table, one after the other: where one starts in it, the height of its first point (mm), its last interval. `_law` is
+// their cubic spline: u is the height of the tip (mm), `y` the two points around it, `m` their second derivatives, `t` where u is between
+// them.
 _lawBase(s) = 0, 361, 722, 963 : ba.selectn(4, int(s));
 _lawStart(s) = wt.lawStart : ba.selectn(4, int(s));
 _lawLast(s) = par(i, 4, _nth(i, wt.lawSize) - 2) : ba.selectn(4, int(s));
@@ -147,7 +156,8 @@ _law(base, start, last, u) = b * y(0) + t * y(1) + ((_cube(b) - b) * m(0) + (_cu
 };
 
 //****************************** Internal: corrections ******************************
-// The network of OpenWurli: the key and the velocity give the cents of the partials 2 and 3, and what their decays are divided by.
+// The network of OpenWurli: the key and the velocity give the cents of the partials 2 and 3, and what their decays are divided by. Two
+// layers of `hidden` neurons, whose results under 0 are 0, then four outputs.
 _corrections(key, v) = (aa.clip(0, 1, (key - 21) / 87), v) : layer(2, wt.hidden, wt.weights1, wt.bias1) : par(i, wt.hidden, max(0))
     : layer(wt.hidden, wt.hidden, wt.weights2, wt.bias2) : par(i, wt.hidden, max(0)) : layer(wt.hidden, 4, wt.weights3, wt.bias3)
     : (cents, cents, factor, factor) with {
@@ -255,7 +265,9 @@ reed = environment {
   // The bar
   frequency(key) = ba.midikey2hz(key);
   detune(key) = 1 + 0.00173 * _scatter(key, 57005);
+  // pairs of a key and its value, here and below
   tipMass(key) = _lines((33, 0.1, 52, 0, 62, 0, 74, 0.02, 96, 0.01), key);
+  // nearly 3 inches for the first reed, 2 for the twentieth, 1 for the last one, the sixty-fourth
   reedLength(key) = 25.4 * ba.if(n <= 20, 3 - n / 20, 2 - (n - 20) / 44) with { n = aa.clip(1, 64, key - 32); };
   plateWidth = 6;
   modeLevel(m) = _nth(m, (1, 0.005, 0.0035, 0.0018, 0.0011, 0.0007, 0.0005));
@@ -267,6 +279,8 @@ reed = environment {
     53, 0.664, 54, 0.756, 57, 1.114, 60, 1.633, 63, 2.381, 66, 3.446, 69, 4.863, 72, 5.921, 75, 7.116, 78, 8.562,
     81, 10.32, 84, 12.45, 87, 15.05, 90, 18.24, 93, 22.16, 96, 27.02), key);
   // The hammer
+  // an S-shaped curve of the velocity, brought back between 0 and 1, then a power, the largest around the key 62: a soft strike is the
+  // softest there
   loudness(key, v) = pow((s(v) - s(0)) / (s(1) - s(0)), low + (1.7 - low) * exp(-0.5 * _sq((key - 62) / 15))) with {
     s(x) = 1 / (1 + exp(-1.5 * (x - 0.5)));
     low = ba.if(key < 62, 0.55, 1.3);
@@ -303,9 +317,12 @@ reed = environment {
   };
   // The level of the first eight harmonics that the pickup gives for a sine of amplitude `a` (mm) at the frequency `f`, through
   // its high-pass filter. They are the coefficients of its law on Chebyshev polynomials, summed by 64 turns of a loop.
+  // `target`: what `heard` needs to know of a strike
   target(key, v) = _lawBase(section(key)), _lawStart(section(key)), _lawLast(section(key)), swing(key) * max(1e-6, loudness(key, v)),
     frequency(key);
   heard(base, start, last, a, f) = par(i, 8, sumOf(y * chebyshev(i + 1)) * passed((i + 1) * f) : _sq) :> sqrt with {
+    // inside the loop, `ba.time` counts the turns. x goes once along a cosine, y is what the law makes of it; 1 / 32 is 2 / 64, for the
+    // mean
     turn = ba.time & 63;
     x = cos(2 * ma.PI * turn / 64);
     y = _law(base, start, last, a * x + rest) / 32;
@@ -313,9 +330,13 @@ reed = environment {
     chebyshev(1) = x;
     chebyshev(n) = 2 * x * chebyshev(n - 1) - chebyshev(n - 2);
     sumOf(u) = loop ~ _ with { loop(total) = ba.if(turn == 0, 0, total) + u; };
+    // the gain of the high-pass filter for a harmonic
     passed(f) = f / sqrt(_sq(f) + _sq(corner));
   };
 
+  // Its results: four numbers for each partial (the cosine and the sine of its turn in a sample, its level, what is left of it after a
+  // sample), then the 15 that `voice` names below: `rise` to `atRest`, `gain`, the four of the noise of the hammer, `ramp` and `damping`.
+  // 8.686 is 20 / ln(10): from decibels to the exponent of an exponential.
   design(key, v, here, there, bend1, bend2, loss1, loss2) = par(m, MODES, mode(m)), rise, riseShape(v), drag, base, start, last,
       side(key) * swing(key), _law(base, start, last, rest),
       ba.db2linear(level + trim(key, v)) * there / here, knock(v), band / 2 / bandLoss, -2 * cos(center) / bandLoss,
@@ -334,10 +355,12 @@ reed = environment {
     amount(m) = modeLevel(m) * coupling(key, m) * modeScatter(key, m) * softened(m) * loudness(key, v);
     mode(m) = cos(turn), sin(turn), amount(m), exp(0 - rate(m) / 8.686 / ma.SR) with { turn = 2 * ma.PI * f0 * partial(m) / ma.SR; };
     rise = rint(riseTime(f0, v) * ma.SR);
+    // what the air takes in a sample, for a motion of the whole amplitude: the envelope multiplies it by itself
     drag = airDrag(key) / 8.686 * abs(amount(0)) * swing(key) / ma.SR;
     base = _lawBase(section(key));
     start = _lawStart(section(key));
     last = _lawLast(section(key));
+    // the noise of the hammer: a band-pass filter at five times the pitch, from 200 to 2000 Hz, with a Q of 0.7
     center = 2 * ma.PI * aa.clip(200, 2000, 5 * f0) / ma.SR;
     band = sin(center) / 0.7;
     bandLoss = 1 + band / 2;
@@ -347,8 +370,11 @@ reed = environment {
 
   // The sound of a reed, then the level of its strongest partial against that of the first one at the hardest strike.
   voice(key, velocity, gate, pedal, strike) = sound, strongest with {
+    // `held`: the key is down; `on`: the strike, for one sample
     held = gate > 0;
     on = held & ((held' == 0) | (strike != strike'));
+    // `here`: the level of this strike after the pickup; `there`: that of the key 60 at the same velocity. Their ratio is in the gain: the
+    // keys are then equally loud, and `trim` gives the balance. `64 * on` is the clock of a loop of 64 turns, at the strike.
     targets = (on, key, velocity) : ondemand(\(k, v).(target(k, v), target(60, v)));
     here = (64 * on, par(i, 5, _out(i, targets))) : ondemand(heard);
     there = (64 * on, par(i, 5, _out(i + 5, targets))) : ondemand(heard);
@@ -370,12 +396,15 @@ reed = environment {
     contact = (1 - held) * pedalContact(pedal);
     falling = (+(1) : *(contact > 0)) ~ _;
     press = contact * min(1, falling / ramp);
+    // What a partial keeps in a sample under the damper: each one loses three times more (in dB) than the one below, up to a rate of 2000
+    // per second
     damper = (on | (press != press'), press, damping, ma.SR) : ondemand(losses);
     losses(press, damping, sr) = exp(0 - damping * press) : seq(m, MODES - 1, si.bus(m), (_ <: _, _cube))
         : par(m, MODES, max(exp(0 - (damping > 0) * press * 2000 / sr)));
 
     envelope(m) = loop ~ _ with {
       loop(e) = ba.if(on, 1, dragged(m, e * fade(m))) * _out(m, damper);
+      // the first partial alone is large enough for the air to brake it
       dragged(0, e) = e * (1 - drag * e);
       dragged(m, e) = e;
     };
@@ -388,10 +417,12 @@ reed = environment {
     seed = int(key) * (-1640531535) + int(ba.if(strike > 0, strike, count));
     burst(on, n, amount, b, a1, a2, seed) = random / 2147483647.0 : _bandpass(on, b, a1, a2)
         : *(amount * exp(0 - n / (0.003 * ma.SR)) * ba.if(n < 16, 0.5 * (1 - cos(ma.PI * n / 16)), 1)) with {
+      // whole numbers of 32 bits that overflow: the same noise for the same key and the same strike
       random = loop ~ _ with { loop(r) = ba.if(on, seed, r) * 1664525 + 1013904223; };
     };
 
     motion = onset * sum(m, MODES, levels(m) * _ring(on, turnCos(m), turnSin(m))) + noise * (since < int(0.015 * ma.SR));
+    // the capacitance against the one at rest, then the voltage that it makes
     change = _law(base, start, last, scale * motion + rest) - atRest;
     sound = _charge(on, change, capacitance, corner) * polarization * capacitance * gain;
   };
@@ -435,14 +466,18 @@ _charge(on, s, ratio, corner) = loop ~ _ with {
 //------------------------------------------------------------------------------------------
 declare vibrato author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
 declare vibrato license "GPL-3.0-or-later";
+// the knob is a potentiometer of 50 kohm, with 18 kohm across a part of it and the photocell across the other
 vibrato(fs, depth) = resistor(50000 * (1 - depth), 18000) + resistor(50000 * depth, cell) with {
   resistor(a, b) = a * b / (a + b);                      // two of them in parallel
+  // a period of the current of the lamp, from the table, read by cubic interpolation
   phase = ma.decimal(((+(wt.currentRate / fs) : ma.decimal) ~ _)' + 0.6 * wt.currentRate); // switched on for 0.6 s
   size = 2048;
   current = it.interpolate_cubic(ma.decimal(size * phase), at(-1), at(0), at(1), at(2)) with {
     at(k) = wt.current, ((int(size * phase) + k) & (size - 1)) : rdtable;
   };
   full = 2.279;                                          // mA
+  // The light grows a little faster than the current. The cell answers in 2.5 ms, and comes back to the dark in 35 ms; it goes from
+  // 1 Mohm in the dark to 9 kohm in full light
   light = ba.tabulate(1, glow, 256, 0, full, current).lin with { glow(i) = pow(max(i, 1e-9), ba.if(i < 1, 1.36, 1.22)) / pow(full, 1.22); };
   lit = loop ~ _ with { loop(e) = light + ba.if(light > e, exp(-1 / (0.0025 * fs)), exp(-1 / (0.035 * fs))) * (e - light); };
   cell = 1e6 * pow(9000 / 1e6, pow(lit, 0.9));
@@ -502,12 +537,15 @@ preamplifier = environment {
   C1 = 22e-9; C2 = 220e-12; C3 = 100e-12; C4 = 100e-12; CE1 = 4.7e-6; CE2 = 22e-6; C6 = 4.7e-6;
   supply = 14.5;
   // The two transistors
+  // The model of Gummel and Poon. Currents (A): saturation, leakage of the base, knee where the gain falls; NF and NE: how the exponentials
+  // follow the voltage; BF: the gain; VT: the thermal voltage (V)
   IS = 3.03e-14; NF = 1.005; BF = 1434; ISE = 2.88e-15; NE = 1.262; IKF = 0.01358; VT = 0.026;
 
   // The parts between two nodes, 0 to 8, or a node and the ground, -1; a capacitor has a resistor in series: the one of C1
   // is what R1 and R2 leave of the source.
   resistors = (0, 4, R3,  1, -1, RE1,  2, -1, RC1,  3, 4, RE2A,  4, -1, RE2B,  5, -1, RC2,  6, 7, R9,  6, 8, R10,  7, -1, RL);
   capacitors = (0, -1, C1, R1 * R2 / (R1 + R2),  0, -1, C2, 0,  2, 0, C3, 0,  5, 2, C4, 0,  1, 8, CE1, 0,  3, -1, CE2, 0,  5, 6, C6, 0);
+  // The nodes of the transistor q, 0 or 1. The base of the second one is the collector of the first one, the node 2.
   base(q) = 2 * q;
   emitter(q) = 2 * q + 1;
   collector(q) = 3 * q + 2;
@@ -517,6 +555,8 @@ preamplifier = environment {
     CAPS = outputs(capacitors) / 4;
     // A place in the circuit is a function of the node: 1 where a current goes in, -1 where it comes out.
     between(a, b) = \(node).((a == node) - (b == node));
+    // the places of the capacitor k, of the currents of the collector and of the base of the transistor q, of its base voltage, of the
+    // cell, of the output
     ends(k) = between(_nth(4 * k, capacitors), _nth(4 * k + 1, capacitors));
     collectorOf(q) = between(emitter(q), collector(q));
     baseOf(q) = between(emitter(q), base(q));
@@ -531,6 +571,8 @@ preamplifier = environment {
     };
     resistive = _inverse(NODES, par(i, NODES, par(j, NODES, conductance(i, j))));
     Z(f, g) = sum(i, NODES, sum(j, NODES, f(i) * g(j) * _out(NODES * i + j, resistive)));
+    // `reactance`: a capacitor as a resistor (ohm). `coupled`: the currents of all the capacitors for their voltages; `share`: what the
+    // voltage that the capacitor k keeps gives at f; `seen`: the same as `Z`, with the capacitors.
     reactance(k) = 1 / (2 * fs * _nth(4 * k + 2, capacitors));
     coupled = _inverse(CAPS, par(i, CAPS, par(j, CAPS, Z(ends(i), ends(j)) + (i == j) * (reactance(i) + _nth(4 * i + 3, capacitors)))));
     M(i, j) = _out(CAPS * i + j, coupled);
@@ -543,12 +585,14 @@ preamplifier = environment {
       kc = case { (0, 0) => 0 - RE1; (0, 1) => RE2B; (1, 0) => 0 - RC1; (1, 1) => 0 - RE2A - RE2B; };
       kb = case { (0, 0) => 0 - RE2B - R3 - RE1; (1, 1) => 0 - RC1 - RE2A - RE2B; (i, q) => RE2B; };
     };
+    // at rest: the voltages between base and emitter, the currents of the collectors and those of the bases
     resting(q) = _out(q, bias);
     restingC(q) = resting(q) : transistor : (_, !, !, !);
     restingB(q) = resting(q) : transistor : (!, _, !, !);
 
     // Collector and base currents, and their slopes.
     transistor(vbe) = icc / qb, icc / BF + ISE * (ee - 1), (slope * qb - icc * q2 / (NF * VT) / root) / _sq(qb), slope / BF + ISE * ee / (NE * VT) with {
+      // outside of this no transistor works, and the exponentials would be too large
       v = aa.clip(-1, 0.85, vbe);
       ef = exp(v / (NF * VT));
       ee = exp(v / (NE * VT));
@@ -563,11 +607,14 @@ preamplifier = environment {
         go, i(0, 0), i(0, 1), i(1, 0), i(1, 1) with {
       v = case { (0) => v0; (1) => v1; };
       i(q, k) = transistor(v(q)) : ba.selector(k, 4);
+      // f: what is wrong with these voltages, 0 for the right ones: c without the transistors, plus what their currents make by kc
+      // (collectors) and kb (bases). j: its derivatives, a matrix of 2 x 2 that is inverted by hand.
       f(q) = v(q) - c(q) - sum(p, 2, kc(q, p) * i(p, 0) + kb(q, p) * i(p, 1));
       j(q, p) = (q == p) - kc(q, p) * i(p, 2) - kb(q, p) * i(p, 3);
       det = j(0, 0) * j(1, 1) - j(0, 1) * j(1, 0);
       go = max(abs(f(0)), abs(f(1))) >= max(1e-9, 16 * ma.EPSILON);
     };
+    // the step as `_repeat` wants it: it starts from the voltages of the sample before, and says last whether to go on
     solve(c0, c1, c00, c01, c10, c11, b00, b01, b10, b11) = loop ~ (_, _) : (!, !, ro.cross1n(4)) with {
       loop(a, b) = step(c, kc, kb, ba.if(_first, resting(0), a), ba.if(_first, resting(1), b));
       c = case { (0) => c0; (1) => c1; };
@@ -579,6 +626,7 @@ preamplifier = environment {
     tick(k0, k1, k2, k3, k4, k5, k6, x) = par(k, CAPS, kept(k) - 2 * reactance(k) * charging(k)), out with {
       kept(k) = _nth(k, (k0, k1, k2, k3, k4, k5, k6));
       source(k) = kept(k) + (k == 0) * x * R2 / (R1 + R2);
+      // the voltage at f without the transistors and without the cell
       open(f) = sum(k, CAPS, share(f, k) * source(k));
       // The cell of the vibrato, from the node 8 to the ground.
       load = 1 / (cell + seen(cellNode, cellNode));
@@ -588,6 +636,7 @@ preamplifier = environment {
       c(q) = resting(q) + open(junction(q)) - load * seen(junction(q), cellNode) * open(cellNode)
           - sum(p, 2, kc(q, p) * restingC(p) + kb(q, p) * restingB(p));
       currents = 7, par(q, 2, c(q)), par(q, 2, par(p, 2, kc(q, p))), par(q, 2, par(p, 2, kb(q, p))) : _repeat(solve);
+      // the currents over those of the rest, then what they make at f; then the current of the cell, and what charges each capacitor
       moreC(q) = _out(2 * q, currents) - restingC(q);
       moreB(q) = _out(2 * q + 1, currents) - restingB(q);
       transistors(f, z) = sum(q, 2, z(f, collectorOf(q)) * moreC(q) + z(f, baseOf(q)) * moreB(q));
@@ -629,6 +678,8 @@ volumeControl(fs, position) = *(_out(0, network)) : si.smooth(1 - _out(1, networ
   network = (_moved(position), position, fs) : ondemand(design);
   design(position, fs) = 1.068 * low / (above + low), ba.if(corner < fs / 2, 1 - exp(-2 * ma.PI * corner / fs), 1) with {
     p = aa.clip(0, 1, position);
+    // The potentiometer has 10 kohm, behind 6.8 and 17.2 kohm; the power amplifier loads it by 15 kohm. A capacitor of 1 nF makes the
+    // low-pass filter.
     below = 10000 * ba.if(p < 0.5, 0.3 * p, 0.15 + 1.7 * (p - 0.5)); // an audio taper: 15 % in the middle
     above = 6800 + 17200 + 10000 - below;
     low = below * 15000 / (below + 15000);
@@ -680,10 +731,12 @@ powerAmplifier = environment {
   R1 = 220; R2 = 15000; C = 22e-6;   // the feedback
 
   stage(fs) = (tick ~ (_, _)) : (!, !, /(rail)) with {
+    // the feedback, two resistors and a capacitor, as a filter of the first order by the trapezoidal rule
     k = 2 * fs * C;
     b0 = (1 + R1 * k) / (1 + (R1 + R2) * k);
     b1 = (1 - R1 * k) / (1 + (R1 + R2) * k);
     a1 = (1 - (R1 + R2) * k) / (1 + (R1 + R2) * k);
+    // y: the output (V); `kept`: what the feedback takes from the past; `linear`: the output of an amplifier that has no crossover
     tick(y1, back1, x) = y, b0 * y + kept, y with {
       kept = b1 * y1 - a1 * back1;
       linear = aa.clip(1e-6 - rail, rail - 1e-6, (x - kept) * gain / (1 + gain * b0));
@@ -693,6 +746,7 @@ powerAmplifier = environment {
     solve(time, linear, x) = loop ~ _ with {
       loop(last) = y - move, (abs(move) >= max(1e-6, 8 * rail * ma.EPSILON)) with {
         y = ba.if(time != time', linear, last);
+        // `v`: the voltage before the output transistors; `near`: 1 in the crossover, 0 far from it; `move`: from y to a better one
         v = gain * (x - b0 * y);
         near = exp(0 - _sq(v / crossover));
         part = idle + (1 - idle) * (1 - near);
@@ -728,6 +782,7 @@ powerAmplifier = environment {
 declare speaker author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
 declare speaker license "GPL-3.0-or-later";
 speaker(c, x) = ba.if(c < 0.001, x, x : bent : ma.tanh : *(cooled) : fi.svf.hp(20 * pow(1.5, c), 0.75) : fi.svf.lp(min(0.499 * ma.SR, 20000 * pow(0.275, c)), 0.707)) with {
+  // more of the even and of the odd harmonics, 1 staying 1; then the coil that gets warm in 5 s, and is weaker
   bent(x) = x * (1 + 0.2 * c * x + 0.6 * c * x * x) / (1 + 0.8 * c);
   heat = x * x : si.smooth(1 - 1 / (5 * ma.SR));
   cooled = 1 / (1 + 2 * c * sqrt(heat));
