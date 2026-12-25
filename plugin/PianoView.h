@@ -26,7 +26,8 @@ public:
         g.DrawText(label(22, paper, EAlign::Near), "Faust Wurli", {margin, 8, 160, 42});
         g.DrawText(label(12, quiet, EAlign::Near), "version " PLUG_VERSION_STR, {138, 11, 260, 43});
         const int notes = plug.display.notes;
-        g.DrawText(label(13, quiet, EAlign::Far), (std::to_string(notes) + (notes == 1 ? " note" : " notes")).c_str(), {mRECT.R - 160, 8, mRECT.R - margin, 42});
+        g.DrawText(label(13, quiet, EAlign::Far), (std::to_string(notes) + (notes == 1 ? " note" : " notes")).c_str(), {mRECT.R - 260, 8, mRECT.R - margin - 90, 42});
+        button(g, {mRECT.R - margin - 76, 9, mRECT.R - margin, 41}, "GitHub", false, [this] { GetUI()->OpenURL(PLUG_URL_STR); });
         const bool whole = plug.GetParam(kKeys)->Int() == 1;
         const int low = whole ? 21 : 33, high = whole ? 108 : 96;
         reeds(g, low, high);

@@ -106,22 +106,25 @@ function drawReeds() {
 }
 
 // ---- Sound
+// All the clicks made while it loads wait for the same engine.
+let loading;
+async function load() {
+  context = new AudioContext({ latencyHint: "interactive" });
+  context.onstatechange = status;
+  $("status").textContent = "Loading…";
+  const compile = async (name) => {
+    const [bytes, json] = await Promise.all([fetch(`wasm/${name}.wasm`).then((r) => r.arrayBuffer()), fetch(`wasm/${name}.json`).then((r) => r.json())]);
+    return { module: await WebAssembly.compile(bytes), json };
+  };
+  const [reed, amplifier] = await Promise.all([compile("reed"), compile("amplifier"), context.audioWorklet.addModule("piano-processor.js")]);
+  node = new AudioWorkletNode(context, "wurli", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { compiled: { reed, amplifier } } });
+  node.onprocessorerror = () => { $("status").textContent = "The audio engine stopped: reload the page"; };
+  node.port.onmessage = ({ data }) => telemetry(data);
+  send(...Object.entries(settings).map(([name, x]) => ["set", name, x]), ["setRange", whole], ["setCorrections", $("corrections").getAttribute("aria-pressed") === "true"]);
+  node.connect(context.destination);
+}
 async function start() {
-  if (!context) {
-    context = new AudioContext({ latencyHint: "interactive" });
-    context.onstatechange = status;
-    $("status").textContent = "Loading…";
-    const load = async (name) => {
-      const [bytes, json] = await Promise.all([fetch(`wasm/${name}.wasm`).then((r) => r.arrayBuffer()), fetch(`wasm/${name}.json`).then((r) => r.json())]);
-      return { module: await WebAssembly.compile(bytes), json };
-    };
-    const [reed, amplifier] = await Promise.all([load("reed"), load("amplifier"), context.audioWorklet.addModule("piano-processor.js")]);
-    node = new AudioWorkletNode(context, "wurli", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { compiled: { reed, amplifier } } });
-    node.onprocessorerror = () => { $("status").textContent = "The audio engine stopped: reload the page"; };
-    node.port.onmessage = ({ data }) => telemetry(data);
-    send(...Object.entries(settings).map(([name, x]) => ["set", name, x]), ["setRange", whole], ["setCorrections", $("corrections").getAttribute("aria-pressed") === "true"]);
-    node.connect(context.destination);
-  }
+  await (loading ??= load());
   await context.resume();
   status();
 }

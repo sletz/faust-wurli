@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The window of the plugin has a link to GitHub, as the page.
+- The page: a click made while the audio loads, on *Demo* just after *Start audio* for example, is no longer lost.
+
 ## 0.5.0
 
 First version: the Faust port of Wurly Bird, the JSFX version of OpenWurli 0.9.0.
