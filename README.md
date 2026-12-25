@@ -9,7 +9,7 @@ This is the Faust port of [Wurly Bird](https://github.com/chmaha/DSP-Ports-JSFX)
 Faust, the parameters of the reeds and the solvers of the circuits included.
 
 **[Try it in the browser](https://sletz.github.io/faust-wurli/)** ·
-**[Documentation of the library](docs/wurli.md)**
+**[Documentation of the library, with its diagrams](docs/wurli.md)**
 
 ![The web page: five reeds ring while the demo plays](docs/images/web.jpg)
 
@@ -33,12 +33,17 @@ Faust, the parameters of the reeds and the solvers of the circuits included.
 **The reed** is a clamped bar with a drop of solder at its tip. When a key is struck, its length and its mass give seven
 partials, their levels and their losses. The hammer softens the high ones and adds its noise.
 
-**The pickup** is a charged plate with a slot around each reed. The capacitance between them follows a curve solved from the
-electric field. A loud note goes further along this curve, and this is the bark of the instrument.
+**The pickup** is a charged comb: each reed swings between two of its teeth. The capacitance between them follows a curve solved
+from the electric field. A loud note goes further along this curve, and this is the bark of the instrument.
 
 **The amplifier** has a preamplifier with two transistors. A lamp that beats in front of a photocell, in the feedback of the
 preamplifier, makes the vibrato: the level moves, and a little of the tone. Then come the volume, a push-pull power amplifier
 and the speaker.
+
+![The stages of the instrument, with the fields of the reed](docs/images/wurli-model.svg)
+
+The [documentation of the library](docs/wurli.md) also shows the reed with the curves of its pickup, the circuit of the
+preamplifier, and the functions.
 
 ## Controls
 

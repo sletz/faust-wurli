@@ -19,7 +19,7 @@ PAGES = reed amplifier
 LIBS = dsp/wurli.lib dsp/wurlitables.lib
 CPP = $(FAUSTRS) -lang cpp -double -i --timeout 0 -A "$(FAUST_ARCH_DIR)" -I "$(FAUST_INC_DIR)" -I dsp -a plugin/faust-class.cpp
 
-.PHONY: help check check-lib lib-doc check-robust tables cpp web web-serve web-test iplug2 plugin plugin-test
+.PHONY: help check check-lib lib-doc diagrams check-robust tables cpp web web-serve web-test iplug2 plugin plugin-test
 .DELETE_ON_ERROR:
 
 help:
@@ -28,6 +28,7 @@ help:
 	  '  make check         The version, every program of dsp/ compiled, the library (check-lib)' \
 	  '  make check-lib     dsp/wurli.lib: every public function documented, its Usage, Example and Test compiled and run' \
 	  '  make lib-doc       Rewrite docs/wurli.md and tests/wurli_tests.dsp from the documentation of the library' \
+	  '  make diagrams      Draw docs/images/wurli-*.svg' \
 	  '  make check-robust  faustcheck: extremes, jumps, reinit, sr, precision, pitch, clicks, long (faustcheck.json)' \
 	  '  make parity        The programs, the page and the plugin against the JSFX, sample by sample (needs numpy)' \
 	  '  make web           Compile the programs of the page to web/wasm (committed)' \
@@ -52,6 +53,9 @@ check-lib:
 
 lib-doc:
 	FAUSTRS="$(FAUSTRS)" FAUSTPROBE="$(FAUSTPROBE)" FAUST="$(FAUST)" $(PYTHON) scripts/check_lib.py --write
+
+diagrams:
+	$(PYTHON) scripts/gen_diagrams.py
 
 check-robust:
 	scripts/check.sh 3

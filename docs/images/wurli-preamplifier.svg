@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">The preamplifier of wurli.lib</title>
+  <desc id="desc">The input goes through R1 and C1 to the base of a first transistor, whose collector drives the base of a second one. The output is taken at the collector of the second, through C6 and R9. R10 brings it back, through CE1, to the emitter of the first: the photocell of the vibrato takes a part of this feedback to the ground.</desc>
+  <style>
+    text { font-size: 13px }
+    .bt { font-size: 16px; font-weight: bold }
+    .t { font-size: 14.5px; font-weight: bold }
+    .rate { font-style: italic }
+    .l { font-size: 12px }
+    .k, .f { font-family: Menlo, Consolas, monospace; font-size: 11.5px }
+    .k { font-weight: bold }
+    .box { stroke-width: 1.2 }
+    .key { stroke-width: 2.2 }
+    .s { fill: none; stroke-width: 1.8 }
+    .w, .cell, .o { fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+    .o { stroke-width: 2.8 }
+    .c { fill: none; stroke-width: 1.6; stroke-dasharray: 5 4 }
+    .thin { fill: none; stroke-width: 1 }
+    .steel, .brass, .felt { stroke-width: 1.2 }
+    .ghost { fill: none; stroke-width: 1.4; stroke-dasharray: 5 4 }
+    .page { fill: #ffffff; stroke: #d0d7de }
+    text { fill: #24292f }
+    .quiet, .rate, .l, .f { fill: #57606a }
+    .k { fill: #b0440a }
+    .b1 { fill: #fdf0e2 } .b2 { fill: #e6eff9 } .b3 { fill: #e9f4e6 } .b4 { fill: #f0ebf7 }
+    .box { fill: #ffffff; stroke: #6e7781 }
+    .key { stroke: #24292f }
+    .s, .w, .o { stroke: #24292f }
+    .c, .cell { stroke: #b0440a }
+    .thin { stroke: #57606a }
+    .is { fill: #24292f } .ic { fill: #b0440a }
+    .steel { fill: #8c96a0; stroke: #24292f } .brass { fill: #d9a94a; stroke: #24292f }
+    .felt { fill: #c9b8a2; stroke: #24292f } .ghost { stroke: #b0440a } .glow { fill: #f6d9c6 }
+    .on { fill: #24292f; font-weight: bold }
+    @media (prefers-color-scheme: dark) {
+    .page { fill: #0d1117; stroke: #30363d }
+    text { fill: #e6edf3 }
+    .quiet, .rate, .l, .f { fill: #9da7b1 }
+    .k { fill: #ff9b5e }
+    .b1 { fill: #33241a } .b2 { fill: #172536 } .b3 { fill: #192b1c } .b4 { fill: #271f36 }
+    .box { fill: #161b22; stroke: #6e7681 }
+    .key { stroke: #e6edf3 }
+    .s, .w, .o { stroke: #e6edf3 }
+    .c, .cell { stroke: #ff9b5e }
+    .thin { stroke: #9da7b1 }
+    .is { fill: #e6edf3 } .ic { fill: #ff9b5e }
+    .steel { fill: #8c96a0; stroke: #e6edf3 } .brass { fill: #c9973a; stroke: #e6edf3 }
+    .felt { fill: #8a7965; stroke: #e6edf3 } .ghost { stroke: #ff9b5e } .glow { fill: #5a3420 }
+    .on { fill: #24292f; font-weight: bold }
+    }
+  </style>
+  <defs>
+    <marker id="s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="is"/></marker>
+    <marker id="c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="ic"/></marker>
+  </defs>
+  <rect x="0.5" y="0.5" width="999" height="599" rx="12" class="page"/>
+  <rect x="362" y="366" width="128" height="104" rx="10" class="b1"/>
+  <path d="M345 50 L590 50" class="w"/>
+  <text x="604" y="46" class="k" text-anchor="start">supply</text>
+  <text x="604" y="60" class="l" text-anchor="start">14.5 V</text>
+  <circle cx="30" cy="300" r="4.5" class="box key"/>
+  <text x="14" y="326" class="t" text-anchor="start">reeds</text>
+  <path d="M35 300 L56.0 300" class="w"/>
+  <path d="M104.0 300 L125 300" class="w"/>
+  <path d="M56.0 300 l4 -8 l8 16 l8 -16 l8 16 l8 -16 l8 16 l4 -8" class="w"/>
+  <text x="80.0" y="270" class="k" text-anchor="middle">R1</text>
+  <text x="80.0" y="284" class="l" text-anchor="middle">22 kΩ</text>
+  <path d="M125 300 L125 328.0" class="w"/>
+  <path d="M125 376.0 L125 404" class="w"/>
+  <path d="M125 328.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="111" y="350.0" class="k" text-anchor="end">R2</text>
+  <text x="111" y="364.0" class="l" text-anchor="end">1 MΩ</text>
+  <path d="M114 404 h22 M118 409 h14 M122 414 h6" class="w"/>
+  <path d="M125 300 L161.0 300" class="w"/>
+  <path d="M169.0 300 L205 300" class="w"/>
+  <path d="M161.0 288 v24 M169.0 288 v24" class="o"/>
+  <text x="165.0" y="268" class="k" text-anchor="middle">C1</text>
+  <text x="165.0" y="282" class="l" text-anchor="middle">22 nF</text>
+  <path d="M205 300 L205 348.0" class="w"/>
+  <path d="M205 356.0 L205 404" class="w"/>
+  <path d="M193 348.0 h24 M193 356.0 h24" class="o"/>
+  <text x="187" y="350.0" class="k" text-anchor="end">C2</text>
+  <text x="187" y="364.0" class="l" text-anchor="end">220 pF</text>
+  <path d="M194 404 h22 M198 409 h14 M202 414 h6" class="w"/>
+  <path d="M205 300 L300 300" class="w"/>
+  <circle cx="333" cy="300" r="23" class="box"/>
+  <path d="M322 286 v28" class="o"/>
+  <path d="M300 300 L322 300" class="w"/>
+  <path d="M322 294 L345 280 L345 270" class="w"/>
+  <path d="M322 306 L343 319" class="w" marker-end="url(#s)"/>
+  <path d="M345 320 L345 330" class="w"/>
+  <text x="362" y="305" class="t" text-anchor="start">Q1</text>
+  <path d="M345 50 L345 106.0" class="w"/>
+  <path d="M345 154.0 L345 210" class="w"/>
+  <path d="M345 106.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="331" y="128.0" class="k" text-anchor="end">RC1</text>
+  <text x="331" y="142.0" class="l" text-anchor="end">150 kΩ</text>
+  <path d="M345 210 L345 270" class="w"/>
+  <path d="M345 330 L345 350" class="w"/>
+  <path d="M345 350 L345 373.0" class="w"/>
+  <path d="M345 421.0 L345 444" class="w"/>
+  <path d="M345 373.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="331" y="395.0" class="k" text-anchor="end">RE1</text>
+  <text x="331" y="409.0" class="l" text-anchor="end">33 kΩ</text>
+  <path d="M334 444 h22 M338 449 h14 M342 454 h6" class="w"/>
+  <path d="M255 300 L255 210" class="w"/>
+  <path d="M255 210 L296.0 210" class="w"/>
+  <path d="M304.0 210 L345 210" class="w"/>
+  <path d="M296.0 198 v24 M304.0 198 v24" class="o"/>
+  <text x="300.0" y="178" class="k" text-anchor="middle">C3</text>
+  <text x="300.0" y="192" class="l" text-anchor="middle">100 pF</text>
+  <path d="M345 210 L530 210" class="w"/>
+  <circle cx="563" cy="210" r="23" class="box"/>
+  <path d="M552 196 v28" class="o"/>
+  <path d="M530 210 L552 210" class="w"/>
+  <path d="M552 204 L575 190 L575 180" class="w"/>
+  <path d="M552 216 L573 229" class="w" marker-end="url(#s)"/>
+  <path d="M575 230 L575 240" class="w"/>
+  <text x="592" y="215" class="t" text-anchor="start">Q2</text>
+  <path d="M575 50 L575 76.0" class="w"/>
+  <path d="M575 124.0 L575 150" class="w"/>
+  <path d="M575 76.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="589" y="98.0" class="k" text-anchor="start">RC2</text>
+  <text x="589" y="112.0" class="l" text-anchor="start">1.8 kΩ</text>
+  <path d="M575 150 L575 180" class="w"/>
+  <path d="M470 210 L470 150" class="w"/>
+  <path d="M470 150 L518.5 150" class="w"/>
+  <path d="M526.5 150 L575 150" class="w"/>
+  <path d="M518.5 138 v24 M526.5 138 v24" class="o"/>
+  <text x="522.5" y="118" class="k" text-anchor="middle">C4</text>
+  <text x="522.5" y="132" class="l" text-anchor="middle">100 pF</text>
+  <path d="M575 240 L575 275" class="w"/>
+  <path d="M575 275 L575 289.5" class="w"/>
+  <path d="M575 337.5 L575 352" class="w"/>
+  <path d="M575 289.5 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="589" y="311.5" class="k" text-anchor="start">RE2A</text>
+  <text x="589" y="325.5" class="l" text-anchor="start">270 Ω</text>
+  <path d="M575 352 L575 374.0" class="w"/>
+  <path d="M575 422.0 L575 444" class="w"/>
+  <path d="M575 374.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="589" y="396.0" class="k" text-anchor="start">RE2B</text>
+  <text x="589" y="410.0" class="l" text-anchor="start">820 Ω</text>
+  <path d="M564 444 h22 M568 449 h14 M572 454 h6" class="w"/>
+  <path d="M575 275 L668 275" class="w"/>
+  <path d="M668 275 L668 355.5" class="w"/>
+  <path d="M668 363.5 L668 444" class="w"/>
+  <path d="M656 355.5 h24 M656 363.5 h24" class="o"/>
+  <text x="686" y="357.5" class="k" text-anchor="start">CE2</text>
+  <text x="686" y="371.5" class="l" text-anchor="start">22 µF</text>
+  <path d="M657 444 h22 M661 449 h14 M665 454 h6" class="w"/>
+  <path d="M575 150 L653.5 150" class="w"/>
+  <path d="M661.5 150 L740 150" class="w"/>
+  <path d="M653.5 138 v24 M661.5 138 v24" class="o"/>
+  <text x="657.5" y="118" class="k" text-anchor="middle">C6</text>
+  <text x="657.5" y="132" class="l" text-anchor="middle">4.7 µF</text>
+  <path d="M740 150 L776.0 150" class="w"/>
+  <path d="M824.0 150 L860 150" class="w"/>
+  <path d="M776.0 150 l4 -8 l8 16 l8 -16 l8 16 l8 -16 l8 16 l4 -8" class="w"/>
+  <text x="800.0" y="120" class="k" text-anchor="middle">R9</text>
+  <text x="800.0" y="134" class="l" text-anchor="middle">6.8 kΩ</text>
+  <path d="M860 150 L860 178.0" class="w"/>
+  <path d="M860 226.0 L860 254" class="w"/>
+  <path d="M860 178.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="w"/>
+  <text x="874" y="200.0" class="k" text-anchor="start">RL</text>
+  <text x="874" y="214.0" class="l" text-anchor="start">100 kΩ</text>
+  <path d="M849 254 h22 M853 259 h14 M857 264 h6" class="w"/>
+  <path d="M860 150 L945 150" class="w"/>
+  <circle cx="950" cy="150" r="4.5" class="box key"/>
+  <text x="950" y="130" class="t" text-anchor="middle">volume</text>
+  <path d="M575 352 L544 352 L544 494 L506 494" class="w"/>
+  <path d="M506 494 a6 6 0 0 0 -12 0" class="w"/>
+  <path d="M255 494 L293.0 494" class="w"/>
+  <path d="M341.0 494 L379 494" class="w"/>
+  <path d="M293.0 494 l4 -8 l8 16 l8 -16 l8 16 l8 -16 l8 16 l4 -8" class="w"/>
+  <text x="317.0" y="464" class="k" text-anchor="middle">R3</text>
+  <text x="317.0" y="478" class="l" text-anchor="middle">470 kΩ</text>
+  <path d="M379 494 L494 494" class="w"/>
+  <path d="M255 494 L255 300" class="w"/>
+  <path d="M345 352 L386.5 352" class="w"/>
+  <path d="M394.5 352 L436 352" class="w"/>
+  <path d="M386.5 340 v24 M394.5 340 v24" class="o"/>
+  <text x="390.5" y="320" class="k" text-anchor="middle">CE1</text>
+  <text x="390.5" y="334" class="l" text-anchor="middle">4.7 µF</text>
+  <path d="M436 352 L500 352 L500 544" class="w"/>
+  <path d="M500 544 L596.0 544" class="w"/>
+  <path d="M644.0 544 L740 544" class="w"/>
+  <path d="M596.0 544 l4 -8 l8 16 l8 -16 l8 16 l8 -16 l8 16 l4 -8" class="w"/>
+  <text x="620.0" y="514" class="k" text-anchor="middle">R10</text>
+  <text x="620.0" y="528" class="l" text-anchor="middle">56 kΩ</text>
+  <path d="M740 544 L740 150" class="w"/>
+  <path d="M436 352 L436 374.0" class="cell"/>
+  <path d="M436 422.0 L436 444" class="cell"/>
+  <path d="M436 374.0 l8 4 l-16 8 l16 8 l-16 8 l16 8 l-16 8 l8 4" class="cell"/>
+  <text x="450" y="396.0" class="k" text-anchor="start"></text>
+  <text x="450" y="410.0" class="l" text-anchor="start"></text>
+  <path d="M425 444 h22 M429 449 h14 M433 454 h6" class="w"/>
+  <path d="M472 382 L453 392 M476 396 L457 406" class="cell" marker-end="url(#c)"/>
+  <text x="420" y="416" class="k" text-anchor="end">cell</text>
+  <text x="420" y="431" class="f" text-anchor="end">vibrato</text>
+  <text x="752" y="440" class="rate" text-anchor="start">feedback</text>
+  <circle cx="125" cy="300" r="3.2" class="is"/>
+  <circle cx="205" cy="300" r="3.2" class="is"/>
+  <circle cx="255" cy="300" r="3.2" class="is"/>
+  <circle cx="345" cy="210" r="3.2" class="is"/>
+  <circle cx="470" cy="210" r="3.2" class="is"/>
+  <circle cx="575" cy="150" r="3.2" class="is"/>
+  <circle cx="575" cy="275" r="3.2" class="is"/>
+  <circle cx="575" cy="352" r="3.2" class="is"/>
+  <circle cx="345" cy="352" r="3.2" class="is"/>
+  <circle cx="740" cy="150" r="3.2" class="is"/>
+  <circle cx="860" cy="150" r="3.2" class="is"/>
+  <circle cx="575" cy="50" r="3.2" class="is"/>
+  <circle cx="436" cy="352" r="3.2" class="is"/>
+  <text x="766" y="330" class="d" text-anchor="start">The brighter the lamp, the lower</text>
+  <text x="766" y="347" class="d" text-anchor="start">the resistance of the cell, the</text>
+  <text x="766" y="364" class="d" text-anchor="start">less feedback reaches Q1, and</text>
+  <text x="766" y="381" class="d" text-anchor="start">the louder the sound.</text>
+  <text x="34" y="582" class="k" text-anchor="start">C1</text>
+  <text x="58" y="582" class="d" text-anchor="start">field of preamplifier: each part can be replaced</text>
+</svg>

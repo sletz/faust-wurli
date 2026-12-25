@@ -11,9 +11,9 @@ is played.
 
 * **the reed**: a clamped bar with a drop of solder at its tip. Its seven partials, their levels
   and their losses are computed from its length and its mass when it is struck;
-* **the pickup**: a slotted plate, charged at 147 V, around the reed. The capacitance follows a
-  curve solved from the electric field, and a loud note goes further along this curve: this is
-  where the bark of the instrument comes from;
+* **the pickup**: a comb, charged at 147 V, between whose teeth the reed swings. The capacitance
+  follows a curve solved from the electric field, and a loud note goes further along this curve:
+  this is where the bark of the instrument comes from;
 * **the amplifier**: a preamplifier with two transistors, in whose feedback a lamp and a
   photocell make the vibrato, the volume, a push-pull power amplifier and a speaker.
 
@@ -33,15 +33,7 @@ The functions are in these sections:
 
 #### Structure of the instrument
 
-```
-key, velocity --> design --> 7 partials --> pickup --> gain --+
-                  (once a      ^    ^                         |
-gate, pedal ----> strike)   damper  hammer noise              |
-                                                              v
-           speaker <-- power amplifier <-- volume <-- preamplifier <-- sum of the notes
-                                                           ^
-                                             vibrato (lamp and photocell)
-```
+![The stages of the instrument, with the fields of the reed](images/wurli-model.svg)
 
 What a strike sets is computed once, at the strike, in `ondemand`. The two circuits are solved at
 every sample by Newton's method, whose loop stops when the solution is found: a quiet sound
@@ -49,6 +41,10 @@ costs less than a loud one. This needs [faust-rs](https://github.com/grame-cncm/
 Compile in double precision, with `--timeout 0`.
 
 The amplifier expects the level that the reeds give: a hard note peaks at about 0.01.
+
+#### Structure of the library
+
+![The functions and the files of the library](images/wurli-library.svg)
 
 ## The reed
 
@@ -64,6 +60,8 @@ Its other fields are the instrument: replace the ones to change between brackets
 At a strike, the length of the reed and the mass of its solder give the ratios of seven partials
 and how much of each the pickup sees. A second strike of the same reed starts again from a reed at
 rest, as in the original.
+
+![The reed from the side and from the front, and the curves of its pickup](images/wurli-reed.svg)
 
 This function is faust-rs only.
 
@@ -91,7 +89,7 @@ The fields of the reed:
 | --- | --- | --- |
 | `frequency(key)`, `detune(key)` | Hz, ratio | the tuning, and how far each reed is from it: up to 3 cents |
 | `tipMass(key)` | ratio | the solder at the tip, against the mass of the bar. More of it moves the partials apart |
-| `reedLength(key)`, `plateWidth` | mm | the reed, and the part of it that the pickup covers |
+| `reedLength(key)`, `plateWidth` | mm | the reed, and the part of it that is between the teeth |
 | `modeLevel(m)`, `modeScatter(key, m)` | ratio | the level of the partial `m`, from 0 to 6, and how it differs between the reeds |
 | `corrected` | 0 or 1 | the corrections that a small neural network learnt from recordings: the tuning and the decay of the partials 1 and 2 |
 | `decayRate(key)` | dB/s | the decay of the first partial. The one of the others follows the square of their ratio |
@@ -113,10 +111,10 @@ The pickup and the balance:
 
 | Field | Unit | |
 | --- | --- | --- |
-| `section(key)` | 0 to 3 | which of the four widths of the plate the reed has: each has its curve |
-| `side(key)` | 1 or -1 | which way the reed is bent |
+| `section(key)` | 0 to 3 | the range of the reed, which has its width, its place between the teeth, the thickness of the teeth, and so its curve |
+| `side(key)` | 1 or -1 | 1 where the comb is above the reed, in the bass; -1 where it is below
 | `swing(key)` | mm | the motion of the tip at the hardest strike |
-| `rest` | mm | the place of the reed in its slot when it does not move. It sets the even harmonics |
+| `rest` | mm | the reed at rest, against the near face of the comb: just out of it, under 0. It sets the even harmonics |
 | `capacitance` | ratio | the capacitance of a reed against the one of the whole pickup |
 | `polarization` | V | the voltage of the pickup |
 | `corner` | Hz | the high-pass filter that the pickup makes with its resistor |
@@ -184,6 +182,8 @@ shorts to the ground. `preamplifier.stage` runs it.
 
 The circuit is solved as a whole: the voltages of the nine nodes, by the trapezoidal rule, and the two transistors by
 Newton's method, at most seven steps for a sample.
+
+![The circuit of the preamplifier, with the names of its parts](images/wurli-preamplifier.svg)
 
 This function is faust-rs only.
 

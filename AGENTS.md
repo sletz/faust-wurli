@@ -10,7 +10,8 @@ the port, its validation and its known differences.
 - `plugin/PianoHost.h` and `web/piano-engine.js` are the same host in two languages (voices, stealing, pedal): change them
   together, then run `make parity`. They find the controls by their **labels**.
 - `make help` lists the commands. `web/wasm/` is generated and committed (`make web`): GitHub Pages serves it from `main`.
-  `docs/wurli.md` and `tests/wurli_tests.dsp` come from the library (`make lib-doc`). `generated/`, `build/` and
+  `docs/wurli.md` and `tests/wurli_tests.dsp` come from the library (`make lib-doc`), the diagrams from
+  `scripts/gen_diagrams.py` (`make diagrams`): a field that changes its name changes there too. `generated/`, `build/` and
   `plugin/resources/` are never committed.
 
 ## Rules
