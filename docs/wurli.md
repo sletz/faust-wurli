@@ -67,7 +67,7 @@ This function is faust-rs only.
 
 #### Usage
 
-```
+```faust
 reed.voice(key, velocity, gate, pedal, strike) : _, _
 ```
 
@@ -122,7 +122,7 @@ The pickup and the balance:
 
 #### Example
 
-```
+```faust
 // softer reeds, that ring for a shorter time
 ma = library("maths.lib");
 wu = library("wurli.lib");
@@ -132,7 +132,7 @@ process = mine.voice(hslider("key", 60, 21, 108, 1), 0.8, button("gate"), 0, 0) 
 
 #### Test
 
-```
+```faust
 wu = library("wurli.lib");
 reed_test = wu.reed.voice(60, 0.8, 1, 0, 0);
 ```
@@ -156,7 +156,7 @@ has it in its feedback: the level of the sound moves, and a little of its tone.
 
 #### Usage
 
-```
+```faust
 vibrato(fs, depth) : _
 ```
 
@@ -167,7 +167,7 @@ Where:
 
 #### Test
 
-```
+```faust
 wu = library("wurli.lib");
 vibrato_test = wu.vibrato(48000, 0.5);
 ```
@@ -189,7 +189,7 @@ This function is faust-rs only.
 
 #### Usage
 
-```
+```faust
 _ : preamplifier.stage(fs, cell) : _
 ```
 
@@ -206,7 +206,7 @@ which nodes each part joins.
 
 #### Example
 
-```
+```faust
 // a smaller coupling capacitor at the input: less bass
 wu = library("wurli.lib");
 ma = library("maths.lib");
@@ -215,7 +215,7 @@ process = *(0.05) : wu.preamplifier[C1 = 4.7e-9;].stage(ma.SR, 50000);
 
 #### Test
 
-```
+```faust
 os = library("oscillators.lib");
 wu = library("wurli.lib");
 preamplifier_test = 0.01 * os.osc(440) : wu.preamplifier.stage(48000, 50000);
@@ -232,7 +232,7 @@ This function is faust-rs only.
 
 #### Usage
 
-```
+```faust
 _ : volumeControl(fs, position) : _
 ```
 
@@ -243,7 +243,7 @@ Where:
 
 #### Test
 
-```
+```faust
 os = library("oscillators.lib");
 wu = library("wurli.lib");
 volumeControl_test = os.osc(440) : wu.volumeControl(48000, 0.8);
@@ -261,7 +261,7 @@ This function is faust-rs only.
 
 #### Usage
 
-```
+```faust
 _ : powerAmplifier.stage(fs) : _
 ```
 
@@ -280,7 +280,7 @@ The input is in volts; the output is 1 at the rails. The gain is 69 for a small 
 
 #### Test
 
-```
+```faust
 os = library("oscillators.lib");
 wu = library("wurli.lib");
 powerAmplifier_test = 0.1 * os.osc(440) : wu.powerAmplifier.stage(48000);
@@ -294,7 +294,7 @@ The speaker of the piano: its suspension bends a large motion, its coil heats an
 
 #### Usage
 
-```
+```faust
 _ : speaker(c) : _
 ```
 
@@ -304,7 +304,7 @@ Where:
 
 #### Test
 
-```
+```faust
 os = library("oscillators.lib");
 wu = library("wurli.lib");
 speaker_test = 0.5 * os.osc(440) : wu.speaker(1);
@@ -321,7 +321,7 @@ This function is faust-rs only.
 
 #### Usage
 
-```
+```faust
 _ : amplifier(volume, depth, character) : _
 ```
 
@@ -335,7 +335,7 @@ The three are smoothed here, in 5 ms.
 
 #### Example
 
-```
+```faust
 // three notes and their amplifier
 wu = library("wurli.lib");
 note(key) = wu.reed.voice(key, 0.7, button("chord"), 0, 0) : _, !;
@@ -344,7 +344,7 @@ process = note(48), note(55), note(64) :> wu.amplifier(0.8, 0.5, 0.3);
 
 #### Test
 
-```
+```faust
 os = library("oscillators.lib");
 wu = library("wurli.lib");
 amplifier_test = 0.01 * os.osc(440) : wu.amplifier(0.8, 0.5, 0.3);
