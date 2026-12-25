@@ -1,0 +1,793 @@
+//################################### wurli.lib ########################################
+// A library that plays a Wurlitzer 200A electric piano from a physical model: a steel reed that
+// a hammer strikes, the electrostatic pickup that hears it, and the amplifier of the instrument,
+// transistor by transistor. Its official prefix is `wu`.
+//
+// It is the Faust port of [Wurly Bird](https://github.com/chmaha/DSP-Ports-JSFX), the JSFX version
+// by chmaha of [OpenWurli](https://github.com/hal0zer0/openwurli) 0.9.0 by hal0zer0. No recording
+// is played.
+//
+// * **the reed**: a clamped bar with a drop of solder at its tip. Its seven partials, their levels
+//   and their losses are computed from its length and its mass when it is struck;
+// * **the pickup**: a slotted plate, charged at 147 V, around the reed. The capacitance follows a
+//   curve solved from the electric field, and a loud note goes further along this curve: this is
+//   where the bark of the instrument comes from;
+// * **the amplifier**: a preamplifier with two transistors, in whose feedback a lamp and a
+//   photocell make the vibrato, the volume, a push-pull power amplifier and a speaker.
+//
+// The functions are in these sections:
+//
+// * [The reed](#the-reed): one note, before the amplifier.
+// * [The amplifier](#the-amplifier): what all the notes go through together, and its parts.
+//
+// | To | Use |
+// | --- | --- |
+// | play a note | `reed.voice` |
+// | change the reeds, the hammer, the dampers or the pickup | `reed`, with its fields replaced |
+// | send the sum of the notes through the instrument | `amplifier` |
+// | use one of its circuits alone | `preamplifier.stage`, `powerAmplifier.stage`, `volumeControl` |
+// | have the vibrato of the piano on something else | `vibrato`, `preamplifier.stage` |
+// | change a resistor, a capacitor or a transistor | `preamplifier` or `powerAmplifier`, with its fields replaced |
+//
+// #### Structure of the instrument
+//
+// ```
+// key, velocity --> design --> 7 partials --> pickup --> gain --+
+//                   (once a      ^    ^                         |
+// gate, pedal ----> strike)   damper  hammer noise              |
+//                                                               v
+//            speaker <-- power amplifier <-- volume <-- preamplifier <-- sum of the notes
+//                                                            ^
+//                                              vibrato (lamp and photocell)
+// ```
+//
+// What a strike sets is computed once, at the strike, in `ondemand`. The two circuits are solved at
+// every sample by Newton's method, whose loop stops when the solution is found: a quiet sound
+// costs less than a loud one. This needs [faust-rs](https://github.com/grame-cncm/faust-rs) 0.10.
+// Compile in double precision, with `--timeout 0`.
+//
+// The amplifier expects the level that the reeds give: a hard note peaks at about 0.01.
+//########################################################################################
+
+declare name "Wurlitzer library";
+declare author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare copyright "Copyright (C) 2026 hal0zer0 (OpenWurli), Melange Contributors, chmaha (JSFX port), Grame (Faust port)";
+declare license "GPL-3.0-or-later";
+declare version "0.5.0";
+
+ma = library("maths.lib");
+ba = library("basics.lib");
+fi = library("filters.lib");
+si = library("signals.lib");
+it = library("interpolators.lib");
+ro = library("routes.lib");
+aa = library("aanl.lib");
+wt = library("wurlitables.lib");
+
+//****************************** Internal: helpers ******************************
+_out(k, block) = block : ba.selector(k, outputs(block));
+_nth(k, list) = ba.take(k + 1, list);
+_sq(x) = x * x;
+_cube(x) = x * x * x;
+_first = 1 - 1'; // 1 at the first sample
+_moved(x) = (x != x') | _first;
+// Straight lines between the points (x0, y0, x1, y1, ...), flat before the first and after the last; or a curve that is
+// straight on a logarithmic scale.
+_lines(points, x) = _through(\(y).(y), points, x);
+_curve(points, x) = _through(log, points, x) : exp;
+_through(f, points, x) = Y(0) + sum(i, outputs(points) / 2 - 1, (Y(i + 1) - Y(i)) * aa.clip(0, 1, (x - X(i)) / (X(i + 1) - X(i))))
+  with { X(i) = _nth(2 * i, points); Y(i) = f(_nth(2 * i + 1, points)); };
+
+// A loop with an exit: runs C at most H times per sample, and stops when its last output is 0. This is the `repeat` of
+// https://github.com/sletz/faust-diff-ts808 (MIT); inside, a tick is an iteration.
+_repeat(C) = (_, (ba.time + 1, si.bus(n))) : ondemand(shell) with {
+  n = inputs(C);
+  m = outputs(C) - 1;
+  shell = (first, si.bus(n)) : (gated ~ (si.block(m), _)) : (si.bus(m), !) with {
+    first = _ <: (_ != _');
+    gated = ((_, _) : |), si.bus(n) : ondemand(C);
+  };
+};
+
+// The inverse of a matrix of n x n signals, by rows. No pivot is looked for: this holds for the conductances of a circuit.
+_inverse(n, matrix) = matrix : seq(k, n, si.bus(n * n) <: par(i, n, par(j, n, cell(k, i, j)))) with {
+  cell(k, i, j) = pick(k, k), pick(i, j), pick(i, k), pick(k, j) : reduced(i == k, j == k);
+  pick(i, j) = ba.selector(n * i + j, n * n);
+  reduced = case {
+    (1, 1) => \(p, a, b, c).(1 / p);
+    (1, 0) => \(p, a, b, c).(a / p);
+    (0, 1) => \(p, a, b, c).(0 - a / p);
+    (0, 0) => \(p, a, b, c).(a - b * c / p);
+  };
+};
+
+//****************************** Internal: reed ******************************
+// Roots of the equation of a clamped bar that carries a mass at its tip, for this mass in parts of that of the bar.
+_roots(0) = (0, 1.8751, 0.01, 1.8584, 0.05, 1.7920, 0.1, 1.7227, 0.15, 1.6625, 0.2, 1.6097, 0.3, 1.5201, 0.5, 1.3853);
+_roots(1) = (0, 4.6941, 0.01, 4.6849, 0.05, 4.6477, 0.1, 4.6024, 0.15, 4.5618, 0.2, 4.5254, 0.3, 4.4620, 0.5, 4.3601);
+_roots(2) = (0, 7.8548, 0.01, 7.8504, 0.05, 7.8316, 0.1, 7.8077, 0.15, 7.7859, 0.2, 7.7659, 0.3, 7.7310, 0.5, 7.6745);
+_roots(3) = (0, 10.9955, 0.01, 10.9930, 0.05, 10.9830, 0.1, 10.9700, 0.15, 10.9580, 0.2, 10.9470, 0.3, 10.9280, 0.5, 10.8970);
+_roots(4) = (0, 14.1372, 0.01, 14.1356, 0.05, 14.1288, 0.1, 14.1198, 0.15, 14.1114, 0.2, 14.1036, 0.3, 14.0894, 0.5, 14.0650);
+_roots(5) = (0, 17.2788, 0.01, 17.2776, 0.05, 17.2726, 0.1, 17.2660, 0.15, 17.2598, 0.2, 17.2540, 0.3, 17.2434, 0.5, 17.2252);
+_roots(6) = (0, 20.4204, 0.01, 20.4195, 0.05, 20.4158, 0.1, 20.4110, 0.15, 20.4065, 0.2, 20.4023, 0.3, 20.3946, 0.5, 20.3814);
+
+// The mean of the shape of a mode over the last part `l` of the bar, against its value at the tip. The hyperbolic
+// functions are written so that their large parts, which cancel, are never computed.
+_meanAtTip(b, l) = min(1, abs((area(1) - area(1 - l)) / (l * shape(1)))) with {
+  a = (sin(b) - cos(b) - exp(0 - b)) / (ma.sinh(b) + sin(b));
+  shape(x) = 0.5 * (a * exp(b * x) + (2 - a) * exp(0 - b * x)) - cos(b * x) + (1 - a) * sin(b * x);
+  area(x) = (0.5 * (a * exp(b * x) - (2 - a) * exp(0 - b * x)) - sin(b * x) - (1 - a) * cos(b * x)) / b;
+};
+
+// -1 to 1, the same each time for a key and a seed: how the reeds of an instrument differ (FNV hash, 32 bits).
+_scatter(key, seed) = float(h4 & 16777215) / 8388608 - 1 with {
+  h1 = (-2128831035 xor int(key)) * 16777619;
+  h2 = (h1 xor seed) * 16777619;
+  h3 = h2 xor ((h2 >> 16) & 65535);
+  h4 = h3 * (-1640531527);
+};
+
+// A period of a rotation that starts again from the angle 0 when `on` is 1: a sine without an oscillator's error of phase.
+_ring(on, c, s) = (turn ~ (_, _)) : (!, !, _) with {
+  turn(y, x) = y0 * c + x0 * s, x0 * c - y0 * s, y0 with { y0 = ba.if(on, 0, y); x0 = ba.if(on, 1, x); };
+};
+// A second-order band-pass filter that is empty when `on` is 1.
+_bandpass(on, b, a1, a2, x) = (tick ~ (_, _)) : (!, !, _) with {
+  tick(s1, s2) = ba.if(on, 0, s2) - a1 * y, 0 - b * x - a2 * y, y with { y = b * x + ba.if(on, 0, s1); };
+};
+
+//****************************** Internal: pickup ******************************
+// The four laws of the table, one after the other: where one starts in it, the height of its first point, its last interval.
+_lawBase(s) = 0, 361, 722, 963 : ba.selectn(4, int(s));
+_lawStart(s) = wt.lawStart : ba.selectn(4, int(s));
+_lawLast(s) = par(i, 4, _nth(i, wt.lawSize) - 2) : ba.selectn(4, int(s));
+_law(base, start, last, u) = b * y(0) + t * y(1) + ((_cube(b) - b) * m(0) + (_cube(t) - t) * m(1)) * (_sq(wt.lawStep) / 6) with {
+  p = max(0, min(last + 1, (u - start) / wt.lawStep));
+  i = min(int(p), int(last));
+  t = p - i;
+  b = 1 - t;
+  y(k) = wt.law, int(base) + i + k : rdtable;
+  m(k) = wt.bend, int(base) + i + k : rdtable;
+};
+
+//****************************** Internal: corrections ******************************
+// The network of OpenWurli: the key and the velocity give the cents of the partials 2 and 3, and what their decays are divided by.
+_corrections(key, v) = (aa.clip(0, 1, (key - 21) / 87), v) : layer(2, wt.hidden, wt.weights1, wt.bias1) : par(i, wt.hidden, max(0))
+    : layer(wt.hidden, wt.hidden, wt.weights2, wt.bias2) : par(i, wt.hidden, max(0)) : layer(wt.hidden, 4, wt.weights3, wt.bias3)
+    : (cents, cents, factor, factor) with {
+  layer(n, m, weights, bias) = si.bus(n) <: par(i, m, (par(j, n, *(_nth(n * i + j, weights))) :> +(_nth(i, bias))));
+  trust = aa.clip(0, 1, min((key - 26) / 12, (98 - key) / 12)); // the recordings go from 38 to 86
+  cents = *(trust) : aa.clip(-100, 100) : \(c).(pow(2, c / 1200));
+  factor(x) = 1 + (aa.clip(0.3, 3, x) - 1) * trust;
+};
+
+//=============================== The reed ===============================================
+// One note of the piano: a reed, its hammer, its damper and its pickup.
+//========================================================================================
+
+//-----------------------------------`(wu.)reed`--------------------------------------------
+// The reed of a key, from the hammer to the pickup, as an environment. `reed.voice` plays it.
+// Its other fields are the instrument: replace the ones to change between brackets.
+//
+// At a strike, the length of the reed and the mass of its solder give the ratios of seven partials
+// and how much of each the pickup sees. A second strike of the same reed starts again from a reed at
+// rest, as in the original.
+//
+// This function is faust-rs only.
+//
+// #### Usage
+//
+// ```
+// reed.voice(key, velocity, gate, pedal, strike) : _, _
+// ```
+//
+// Where:
+//
+// * `key`: the MIDI key. The instrument has the keys 33 to 96; the model goes from 21 to 108
+// * `velocity`: how hard the key is struck, from 0 to 1. It is read at the strike
+// * `gate`: over 0 while the key is down. The reed is struck when it goes up
+// * `pedal`: the sustain pedal, from 0 to 1. The dampers begin to lift at 0.15 and are clear of the reeds at 0.7
+// * `strike`: a number that changes to strike again a reed whose `gate` stays up, or 0. It also
+//   sets the noise of the hammer: the same number gives the same samples
+//
+// The outputs are the sound, for `amplifier`, and the level of the strongest partial, 1 for the first one at the hardest
+// strike. Under 0.0001 the note is over.
+//
+// The fields of the reed:
+//
+// | Field | Unit | |
+// | --- | --- | --- |
+// | `frequency(key)`, `detune(key)` | Hz, ratio | the tuning, and how far each reed is from it: up to 3 cents |
+// | `tipMass(key)` | ratio | the solder at the tip, against the mass of the bar. More of it moves the partials apart |
+// | `reedLength(key)`, `plateWidth` | mm | the reed, and the part of it that the pickup covers |
+// | `modeLevel(m)`, `modeScatter(key, m)` | ratio | the level of the partial `m`, from 0 to 6, and how it differs between the reeds |
+// | `corrected` | 0 or 1 | the corrections that a small neural network learnt from recordings: the tuning and the decay of the partials 1 and 2 |
+// | `decayRate(key)` | dB/s | the decay of the first partial. The one of the others follows the square of their ratio |
+// | `airDrag(key)` | dB/s for 1 mm | the decay that the air adds to a large motion |
+//
+// The hammer and the damper:
+//
+// | Field | Unit | |
+// | --- | --- | --- |
+// | `loudness(key, v)` | 0 to 1 | the amplitude for a velocity |
+// | `contactTime(f, v)` | s | how long the hammer stays on the reed: a long time weakens the high partials |
+// | `riseTime(f, v)`, `riseShape(v)` | s, exponent | the onset |
+// | `knock(v)` | ratio | the noise of the hammer |
+// | `damped(key)` | 0 or 1 | whether the reed has a damper |
+// | `damperRate(key)`, `damperTime(key)` | 1/s, s | what the damper takes from the first partial, and how long it takes to fall |
+// | `pedalContact(pedal)` | 0 to 1 | how hard the dampers press at a position of the pedal |
+//
+// The pickup and the balance:
+//
+// | Field | Unit | |
+// | --- | --- | --- |
+// | `section(key)` | 0 to 3 | which of the four widths of the plate the reed has: each has its curve |
+// | `side(key)` | 1 or -1 | which way the reed is bent |
+// | `swing(key)` | mm | the motion of the tip at the hardest strike |
+// | `rest` | mm | the place of the reed in its slot when it does not move. It sets the even harmonics |
+// | `capacitance` | ratio | the capacitance of a reed against the one of the whole pickup |
+// | `polarization` | V | the voltage of the pickup |
+// | `corner` | Hz | the high-pass filter that the pickup makes with its resistor |
+// | `level`, `trim(key, v)` | dB | the level of the instrument, and the balance of its keyboard |
+//
+// #### Example
+//
+// ```
+// // softer reeds, that ring for a shorter time
+// ma = library("maths.lib");
+// wu = library("wurli.lib");
+// mine = wu.reed[tipMass(key) = 0.05; decayRate(key) = 12;];
+// process = mine.voice(hslider("key", 60, 21, 108, 1), 0.8, button("gate"), 0, 0) : _, !;
+// ```
+//
+// #### Test
+//
+// ```
+// wu = library("wurli.lib");
+// reed_test = wu.reed.voice(60, 0.8, 1, 0, 0);
+// ```
+//
+// #### References
+//
+// * <https://github.com/hal0zer0/openwurli>
+//------------------------------------------------------------------------------------------
+declare reed author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare reed license "GPL-3.0-or-later";
+reed = environment {
+  // The bar
+  frequency(key) = ba.midikey2hz(key);
+  detune(key) = 1 + 0.00173 * _scatter(key, 57005);
+  tipMass(key) = _lines((33, 0.1, 52, 0, 62, 0, 74, 0.02, 96, 0.01), key);
+  reedLength(key) = 25.4 * ba.if(n <= 20, 3 - n / 20, 2 - (n - 20) / 44) with { n = aa.clip(1, 64, key - 32); };
+  plateWidth = 6;
+  modeLevel(m) = _nth(m, (1, 0.005, 0.0035, 0.0018, 0.0011, 0.0007, 0.0005));
+  modeScatter(key, m) = 1 + 0.08 * _scatter(key, 48879 + m);
+  corrected = 0;
+  // Its losses
+  decayRate(key) = max(3, 0.005 * pow(frequency(key), 1.22));
+  airDrag(key) = _curve((33, 0.259, 36, 0.356, 39, 0.485, 42, 0.651, 45, 0.863, 48, 1.125, 51, 1.417, 52, 1.519,
+    53, 0.664, 54, 0.756, 57, 1.114, 60, 1.633, 63, 2.381, 66, 3.446, 69, 4.863, 72, 5.921, 75, 7.116, 78, 8.562,
+    81, 10.32, 84, 12.45, 87, 15.05, 90, 18.24, 93, 22.16, 96, 27.02), key);
+  // The hammer
+  loudness(key, v) = pow((s(v) - s(0)) / (s(1) - s(0)), low + (1.7 - low) * exp(-0.5 * _sq((key - 62) / 15))) with {
+    s(x) = 1 / (1 + exp(-1.5 * (x - 0.5)));
+    low = ba.if(key < 62, 0.55, 1.3);
+  };
+  contactTime(f, v) = aa.clip(0.0003, 0.02, (1 - 0.25 * v) / f);
+  riseTime(f, v) = max(0.002, (2 - v) / f);
+  riseShape(v) = 2 - v;
+  knock(v) = 0.025 * v * v;
+  // The damper
+  damped(key) = key < 92;
+  damperRate(key) = max(0.5, 55 * pow(2, (key - 60) / 24));
+  damperTime(key) = ba.if(key < 48, 0.05, ba.if(key < 72, 0.025, 0.008));
+  pedalContact(pedal) = _sq(aa.clip(0, 1, (0.7 - pedal) / 0.55));
+  // The pickup
+  section(key) = (key > 46) + (key > 52) + (key > 74);
+  side(key) = ba.if(key > 52, -1, 1);
+  swing(key) = _curve((33, 2.46, 36, 2.44, 39, 2.40, 42, 2.33, 45, 2.23, 48, 2.25, 51, 2.05, 52, 1.98, 53, 1.16, 54, 1.16,
+    57, 1.14, 60, 1.11, 63, 1.06, 66, 0.99, 69, 0.90, 72, 0.77, 75, 0.67, 78, 0.57, 81, 0.48, 84, 0.42, 87, 0.35,
+    90, 0.30, 93, 0.25, 96, 0.21), key);
+  rest = -0.085;
+  capacitance = 3 / 240;
+  polarization = 147;
+  corner = 880.5;
+  // The balance of the keyboard
+  level = -29.55;
+  trim(key, v) = 0 - 0.04 * max(0, key - 60) + pow(v, 1.3) * _lines((36, -2.6, 40, -0.2, 44, -1.6, 48, 1.3, 52, 0.5, 56, -2, 60, 0,
+    64, 0.7, 68, 0.8, 72, -0.6, 76, 1.4, 80, 2.1, 84, 3.6), key);
+
+  //---- What a strike sets, computed once: the outputs of `design` ----
+  MODES = 7;
+  ratio(key, m) = _sq(root(m) / root(0)) with { root(i) = _lines(_roots(i), tipMass(key)); };
+  coupling(key, m) = min(1, mean(m) / mean(0)) with {
+    mean(i) = _meanAtTip(_lines(_roots(i), tipMass(key)), min(1, plateWidth / reedLength(key)));
+  };
+  // The level of the first eight harmonics that the pickup gives for a sine of amplitude `a` (mm) at the frequency `f`, through
+  // its high-pass filter. They are the coefficients of its law on Chebyshev polynomials, summed by 64 turns of a loop.
+  target(key, v) = _lawBase(section(key)), _lawStart(section(key)), _lawLast(section(key)), swing(key) * max(1e-6, loudness(key, v)),
+    frequency(key);
+  heard(base, start, last, a, f) = par(i, 8, sumOf(y * chebyshev(i + 1)) * passed((i + 1) * f) : _sq) :> sqrt with {
+    turn = ba.time & 63;
+    x = cos(2 * ma.PI * turn / 64);
+    y = _law(base, start, last, a * x + rest) / 32;
+    chebyshev(0) = 1;
+    chebyshev(1) = x;
+    chebyshev(n) = 2 * x * chebyshev(n - 1) - chebyshev(n - 2);
+    sumOf(u) = loop ~ _ with { loop(total) = ba.if(turn == 0, 0, total) + u; };
+    passed(f) = f / sqrt(_sq(f) + _sq(corner));
+  };
+
+  design(key, v, here, there, bend1, bend2, loss1, loss2) = par(m, MODES, mode(m)), rise, riseShape(v), drag, base, start, last,
+      side(key) * swing(key), _law(base, start, last, rest),
+      ba.db2linear(level + trim(key, v)) * there / here, knock(v), band / 2 / bandLoss, -2 * cos(center) / bandLoss,
+      (1 - band / 2) / bandLoss, ramp, damping with {
+    f0 = frequency(key) * detune(key);
+    partial(0) = 1;
+    partial(1) = ratio(key, 1) * bend1;
+    partial(2) = ratio(key, 2) * bend2;
+    partial(m) = ratio(key, m);
+    rate(0) = decayRate(key);
+    rate(1) = decayRate(key) * _sq(ratio(key, 1)) / loss1;
+    rate(2) = decayRate(key) * _sq(ratio(key, 2)) / loss2;
+    rate(m) = decayRate(key) * _sq(ratio(key, m));
+    // The hammer stays on the reed for a while: the partials that are fast against this time are weaker.
+    softened(m) = exp((1 - _sq(ratio(key, m))) * _sq(f0 * contactTime(f0, v)) / 128);
+    amount(m) = modeLevel(m) * coupling(key, m) * modeScatter(key, m) * softened(m) * loudness(key, v);
+    mode(m) = cos(turn), sin(turn), amount(m), exp(0 - rate(m) / 8.686 / ma.SR) with { turn = 2 * ma.PI * f0 * partial(m) / ma.SR; };
+    rise = rint(riseTime(f0, v) * ma.SR);
+    drag = airDrag(key) / 8.686 * abs(amount(0)) * swing(key) / ma.SR;
+    base = _lawBase(section(key));
+    start = _lawStart(section(key));
+    last = _lawLast(section(key));
+    center = 2 * ma.PI * aa.clip(200, 2000, 5 * f0) / ma.SR;
+    band = sin(center) / 0.7;
+    bandLoss = 1 + band / 2;
+    ramp = damperTime(key) * ma.SR;
+    damping = damped(key) * damperRate(key) / ma.SR;
+  };
+
+  // The sound of a reed, then the level of its strongest partial against that of the first one at the hardest strike.
+  voice(key, velocity, gate, pedal, strike) = sound, strongest with {
+    held = gate > 0;
+    on = held & ((held' == 0) | (strike != strike'));
+    targets = (on, key, velocity) : ondemand(\(k, v).(target(k, v), target(60, v)));
+    here = (64 * on, par(i, 5, _out(i, targets))) : ondemand(heard);
+    there = (64 * on, par(i, 5, _out(i + 5, targets))) : ondemand(heard);
+    changes = (on & (corrected > 0), key, velocity) : ondemand(_corrections) : par(i, 4, ba.if(corrected > 0, _, 1));
+    set = (on, key, velocity, here, there, changes) : ondemand(design);
+    turnCos(m) = _out(4 * m, set);
+    turnSin(m) = _out(4 * m + 1, set);
+    amount(m) = _out(4 * m + 2, set);
+    fade(m) = _out(4 * m + 3, set);
+    other(k) = _out(4 * MODES + k, set);
+    rise = other(0); shape = other(1); drag = other(2);
+    base = other(3); start = other(4); last = other(5); scale = other(6); atRest = other(7);
+    gain = other(8); hiss = par(k, 4, other(9 + k)); ramp = other(13); damping = other(14);
+
+    since = (+(1) : *(1 - on)) ~ _;                       // samples since the strike
+    onset = ba.if(since < rise, pow(0.5 * (1 - cos(ma.PI * since / rise)), shape), 1);
+
+    // The damper falls on the reed, or lifts when the pedal is down.
+    contact = (1 - held) * pedalContact(pedal);
+    falling = (+(1) : *(contact > 0)) ~ _;
+    press = contact * min(1, falling / ramp);
+    damper = (on | (press != press'), press, damping, ma.SR) : ondemand(losses);
+    losses(press, damping, sr) = exp(0 - damping * press) : seq(m, MODES - 1, si.bus(m), (_ <: _, _cube))
+        : par(m, MODES, max(exp(0 - (damping > 0) * press * 2000 / sr)));
+
+    envelope(m) = loop ~ _ with {
+      loop(e) = ba.if(on, 1, dragged(m, e * fade(m))) * _out(m, damper);
+      dragged(0, e) = e * (1 - drag * e);
+      dragged(m, e) = e;
+    };
+    levels(m) = amount(m) * envelope(m);
+    strongest = par(m, MODES, abs(levels(m))) : ba.parallelMax(MODES);
+
+    // The noise of the hammer, for 15 ms.
+    noise = (since < int(0.015 * ma.SR), on, since, hiss, seed) : ondemand(burst);
+    count = + (on) ~ _;
+    seed = int(key) * (-1640531535) + int(ba.if(strike > 0, strike, count));
+    burst(on, n, amount, b, a1, a2, seed) = random / 2147483647.0 : _bandpass(on, b, a1, a2)
+        : *(amount * exp(0 - n / (0.003 * ma.SR)) * ba.if(n < 16, 0.5 * (1 - cos(ma.PI * n / 16)), 1)) with {
+      random = loop ~ _ with { loop(r) = ba.if(on, seed, r) * 1664525 + 1013904223; };
+    };
+
+    motion = onset * sum(m, MODES, levels(m) * _ring(on, turnCos(m), turnSin(m))) + noise * (since < int(0.015 * ma.SR));
+    change = _law(base, start, last, scale * motion + rest) - atRest;
+    sound = _charge(on, change, capacitance, corner) * polarization * capacitance * gain;
+  };
+};
+
+// The charge that the harp keeps, by the trapezoidal rule: its resistor lets it go below the corner frequency.
+_charge(on, s, ratio, corner) = loop ~ _ with {
+  loop(w) = (ba.if(on, 0, w) * (mean - beta) - (s - s0)) / (mean + beta);
+  s0 = ba.if(on, 0, s');
+  mean = 1 + ratio * 0.5 * (s + s0);
+  beta = ma.PI * corner / ma.SR;
+};
+
+//=============================== The amplifier ==========================================
+// What the reeds go through together. `amplifier` is the whole; the other functions are its parts,
+// in the order of the sound. Their parameter `fs` is the rate at which they run.
+//========================================================================================
+
+//-----------------------------------`(wu.)vibrato`-----------------------------------------
+// The vibrato of the piano: an oscillator at 5.6 Hz feeds a lamp, and the lamp lights a photocell.
+// It gives the resistance that the photocell and the "Vibrato" knob make together, in ohms. The preamplifier
+// has it in its feedback: the level of the sound moves, and a little of its tone.
+//
+// #### Usage
+//
+// ```
+// vibrato(fs, depth) : _
+// ```
+//
+// Where:
+//
+// * `fs`: the rate at which it runs, in Hz
+// * `depth`: the knob, from 0 to 1
+//
+// #### Test
+//
+// ```
+// wu = library("wurli.lib");
+// vibrato_test = wu.vibrato(48000, 0.5);
+// ```
+//------------------------------------------------------------------------------------------
+declare vibrato author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare vibrato license "GPL-3.0-or-later";
+vibrato(fs, depth) = resistor(50000 * (1 - depth), 18000) + resistor(50000 * depth, cell) with {
+  resistor(a, b) = a * b / (a + b);                      // two of them in parallel
+  phase = ma.decimal(((+(wt.currentRate / fs) : ma.decimal) ~ _)' + 0.6 * wt.currentRate); // switched on for 0.6 s
+  size = 2048;
+  current = it.interpolate_cubic(ma.decimal(size * phase), at(-1), at(0), at(1), at(2)) with {
+    at(k) = wt.current, ((int(size * phase) + k) & (size - 1)) : rdtable;
+  };
+  full = 2.279;                                          // mA
+  light = ba.tabulate(1, glow, 256, 0, full, current).lin with { glow(i) = pow(max(i, 1e-9), ba.if(i < 1, 1.36, 1.22)) / pow(full, 1.22); };
+  lit = loop ~ _ with { loop(e) = light + ba.if(light > e, exp(-1 / (0.0025 * fs)), exp(-1 / (0.035 * fs))) * (e - light); };
+  cell = 1e6 * pow(9000 / 1e6, pow(lit, 0.9));
+};
+
+//-----------------------------------`(wu.)preamplifier`------------------------------------
+// The preamplifier of the piano, as an environment: two transistors, one after the other, and a
+// feedback from the output to the first emitter, which the photocell of the vibrato partly
+// shorts to the ground. `preamplifier.stage` runs it.
+//
+// The circuit is solved as a whole: the voltages of the nine nodes, by the trapezoidal rule, and the two transistors by
+// Newton's method, at most seven steps for a sample.
+//
+// This function is faust-rs only.
+//
+// #### Usage
+//
+// ```
+// _ : preamplifier.stage(fs, cell) : _
+// ```
+//
+// Where:
+//
+// * `fs`: the rate at which it runs, in Hz. The transistors make harmonics: twice the one of the sound is better
+// * `cell`: the resistance of the photocell, in ohms, as `vibrato` gives it. It can change at every sample
+//
+// The input and the output are in volts, the output without its constant part.
+//
+// The other fields are the parts, in ohms and farads, and `supply`, in volts. The transistors are given by the usual
+// parameters of SPICE (`IS`, `NF`, `BF`, `ISE`, `NE`, `IKF`, `VT`). The lists `resistors` and `capacitors` say
+// which nodes each part joins.
+//
+// #### Example
+//
+// ```
+// // a smaller coupling capacitor at the input: less bass
+// wu = library("wurli.lib");
+// ma = library("maths.lib");
+// process = *(0.05) : wu.preamplifier[C1 = 4.7e-9;].stage(ma.SR, 50000);
+// ```
+//
+// #### Test
+//
+// ```
+// os = library("oscillators.lib");
+// wu = library("wurli.lib");
+// preamplifier_test = 0.01 * os.osc(440) : wu.preamplifier.stage(48000, 50000);
+// ```
+//------------------------------------------------------------------------------------------
+declare preamplifier author "Grame, after OpenWurli by hal0zer0, its circuits by Melange, and its JSFX port by chmaha";
+declare preamplifier license "GPL-3.0-or-later";
+preamplifier = environment {
+  // Ohms, farads and volts
+  R1 = 22000; R2 = 1e6; R3 = 470000; RE1 = 33000; RC1 = 150000; RE2A = 270; RE2B = 820; RC2 = 1800; R9 = 6800; R10 = 56000; RL = 100000;
+  C1 = 22e-9; C2 = 220e-12; C3 = 100e-12; C4 = 100e-12; CE1 = 4.7e-6; CE2 = 22e-6; C6 = 4.7e-6;
+  supply = 14.5;
+  // The two transistors
+  IS = 3.03e-14; NF = 1.005; BF = 1434; ISE = 2.88e-15; NE = 1.262; IKF = 0.01358; VT = 0.026;
+
+  // The parts between two nodes, 0 to 8, or a node and the ground, -1; a capacitor has a resistor in series: the one of C1
+  // is what R1 and R2 leave of the source.
+  resistors = (0, 4, R3,  1, -1, RE1,  2, -1, RC1,  3, 4, RE2A,  4, -1, RE2B,  5, -1, RC2,  6, 7, R9,  6, 8, R10,  7, -1, RL);
+  capacitors = (0, -1, C1, R1 * R2 / (R1 + R2),  0, -1, C2, 0,  2, 0, C3, 0,  5, 2, C4, 0,  1, 8, CE1, 0,  3, -1, CE2, 0,  5, 6, C6, 0);
+  base(q) = 2 * q;
+  emitter(q) = 2 * q + 1;
+  collector(q) = 3 * q + 2;
+
+  stage(fs, cell) = (tick ~ si.bus(CAPS)) : (si.block(CAPS), _) with {
+    NODES = 9;
+    CAPS = outputs(capacitors) / 4;
+    // A place in the circuit is a function of the node: 1 where a current goes in, -1 where it comes out.
+    between(a, b) = \(node).((a == node) - (b == node));
+    ends(k) = between(_nth(4 * k, capacitors), _nth(4 * k + 1, capacitors));
+    collectorOf(q) = between(emitter(q), collector(q));
+    baseOf(q) = between(emitter(q), base(q));
+    junction(q) = between(base(q), emitter(q));
+    cellNode = between(8, -1);
+    outputNode = between(7, -1);
+
+    // The voltage at `f` for a current at `g`: of the resistors alone, then with the capacitors, each a small resistor (the
+    // trapezoidal rule) and the voltage it keeps. Conductances would be simpler, but single precision would not be enough.
+    conductance(i, j) = sum(k, outputs(resistors) / 3, part(k)(i) * part(k)(j) / _nth(3 * k + 2, resistors)) with {
+      part(k) = between(_nth(3 * k, resistors), _nth(3 * k + 1, resistors));
+    };
+    resistive = _inverse(NODES, par(i, NODES, par(j, NODES, conductance(i, j))));
+    Z(f, g) = sum(i, NODES, sum(j, NODES, f(i) * g(j) * _out(NODES * i + j, resistive)));
+    reactance(k) = 1 / (2 * fs * _nth(4 * k + 2, capacitors));
+    coupled = _inverse(CAPS, par(i, CAPS, par(j, CAPS, Z(ends(i), ends(j)) + (i == j) * (reactance(i) + _nth(4 * i + 3, capacitors)))));
+    M(i, j) = _out(CAPS * i + j, coupled);
+    share(f, k) = sum(i, CAPS, Z(f, ends(i)) * M(i, k));
+    seen(f, g) = Z(f, g) - sum(k, CAPS, share(f, k) * Z(ends(k), g));
+
+    // Its voltages are counted from the point where it rests, found once; the cell of the vibrato does not move it.
+    bias = (0.56, 0.66) : seq(i, 8, \(a, b).(step(c, kc, kb, a, b) : (_, _, si.block(5)))) with {
+      c(q) = q * supply;
+      kc = case { (0, 0) => 0 - RE1; (0, 1) => RE2B; (1, 0) => 0 - RC1; (1, 1) => 0 - RE2A - RE2B; };
+      kb = case { (0, 0) => 0 - RE2B - R3 - RE1; (1, 1) => 0 - RC1 - RE2A - RE2B; (i, q) => RE2B; };
+    };
+    resting(q) = _out(q, bias);
+    restingC(q) = resting(q) : transistor : (_, !, !, !);
+    restingB(q) = resting(q) : transistor : (!, _, !, !);
+
+    // Collector and base currents, and their slopes.
+    transistor(vbe) = icc / qb, icc / BF + ISE * (ee - 1), (slope * qb - icc * q2 / (NF * VT) / root) / _sq(qb), slope / BF + ISE * ee / (NE * VT) with {
+      v = aa.clip(-1, 0.85, vbe);
+      ef = exp(v / (NF * VT));
+      ee = exp(v / (NE * VT));
+      icc = IS * (ef - 1);
+      q2 = IS / IKF * ef;
+      root = sqrt(1 + 4 * q2);
+      qb = 0.5 * (1 + root);
+      slope = IS * ef / (NF * VT);
+    };
+    // One step of Newton's method on the two voltages of the transistors, not done if they were right, and the four currents.
+    step(c, kc, kb, v0, v1) = v0 - go * (j(1, 1) * f(0) - j(0, 1) * f(1)) / det, v1 - go * (j(0, 0) * f(1) - j(1, 0) * f(0)) / det,
+        go, i(0, 0), i(0, 1), i(1, 0), i(1, 1) with {
+      v = case { (0) => v0; (1) => v1; };
+      i(q, k) = transistor(v(q)) : ba.selector(k, 4);
+      f(q) = v(q) - c(q) - sum(p, 2, kc(q, p) * i(p, 0) + kb(q, p) * i(p, 1));
+      j(q, p) = (q == p) - kc(q, p) * i(p, 2) - kb(q, p) * i(p, 3);
+      det = j(0, 0) * j(1, 1) - j(0, 1) * j(1, 0);
+      go = max(abs(f(0)), abs(f(1))) >= max(1e-9, 16 * ma.EPSILON);
+    };
+    solve(c0, c1, c00, c01, c10, c11, b00, b01, b10, b11) = loop ~ (_, _) : (!, !, ro.cross1n(4)) with {
+      loop(a, b) = step(c, kc, kb, ba.if(_first, resting(0), a), ba.if(_first, resting(1), b));
+      c = case { (0) => c0; (1) => c1; };
+      kc = case { (0, 0) => c00; (0, 1) => c01; (1, 0) => c10; (1, 1) => c11; };
+      kb = case { (0, 0) => b00; (0, 1) => b01; (1, 0) => b10; (1, 1) => b11; };
+    };
+
+    // From the voltages kept by the capacitors, and the input, to the next ones and the output.
+    tick(k0, k1, k2, k3, k4, k5, k6, x) = par(k, CAPS, kept(k) - 2 * reactance(k) * charging(k)), out with {
+      kept(k) = _nth(k, (k0, k1, k2, k3, k4, k5, k6));
+      source(k) = kept(k) + (k == 0) * x * R2 / (R1 + R2);
+      open(f) = sum(k, CAPS, share(f, k) * source(k));
+      // The cell of the vibrato, from the node 8 to the ground.
+      load = 1 / (cell + seen(cellNode, cellNode));
+      loaded(f, g) = seen(f, g) - load * seen(f, cellNode) * seen(cellNode, g);
+      kc(q, p) = loaded(junction(q), collectorOf(p));
+      kb(q, p) = loaded(junction(q), baseOf(p));
+      c(q) = resting(q) + open(junction(q)) - load * seen(junction(q), cellNode) * open(cellNode)
+          - sum(p, 2, kc(q, p) * restingC(p) + kb(q, p) * restingB(p));
+      currents = 7, par(q, 2, c(q)), par(q, 2, par(p, 2, kc(q, p))), par(q, 2, par(p, 2, kb(q, p))) : _repeat(solve);
+      moreC(q) = _out(2 * q, currents) - restingC(q);
+      moreB(q) = _out(2 * q + 1, currents) - restingB(q);
+      transistors(f, z) = sum(q, 2, z(f, collectorOf(q)) * moreC(q) + z(f, baseOf(q)) * moreB(q));
+      cellCurrent = 0 - load * (open(cellNode) + transistors(cellNode, seen));
+      charging(k) = sum(i, CAPS, M(k, i) * (source(i) - transistors(ends(i), Z) - Z(ends(i), cellNode) * cellCurrent));
+      out = sum(k, CAPS, Z(outputNode, ends(k)) * charging(k)) + transistors(outputNode, Z) + Z(outputNode, cellNode) * cellCurrent;
+    };
+  };
+};
+
+//-----------------------------------`(wu.)volumeControl`-----------------------------------
+// The volume potentiometer, with its audio taper, between the preamplifier and the power amplifier.
+// The resistance that it leaves makes a low-pass filter with the capacitor of the cable.
+//
+// This function is faust-rs only.
+//
+// #### Usage
+//
+// ```
+// _ : volumeControl(fs, position) : _
+// ```
+//
+// Where:
+//
+// * `fs`: the rate at which it runs, in Hz
+// * `position`: the knob, from 0 to 1. It is not smoothed here
+//
+// #### Test
+//
+// ```
+// os = library("oscillators.lib");
+// wu = library("wurli.lib");
+// volumeControl_test = os.osc(440) : wu.volumeControl(48000, 0.8);
+// ```
+//------------------------------------------------------------------------------------------
+declare volumeControl author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare volumeControl license "GPL-3.0-or-later";
+volumeControl(fs, position) = *(_out(0, network)) : si.smooth(1 - _out(1, network)) with {
+  network = (_moved(position), position, fs) : ondemand(design);
+  design(position, fs) = 1.068 * low / (above + low), ba.if(corner < fs / 2, 1 - exp(-2 * ma.PI * corner / fs), 1) with {
+    p = aa.clip(0, 1, position);
+    below = 10000 * ba.if(p < 0.5, 0.3 * p, 0.15 + 1.7 * (p - 0.5)); // an audio taper: 15 % in the middle
+    above = 6800 + 17200 + 10000 - below;
+    low = below * 15000 / (below + 15000);
+    corner = 1 / (2 * ma.PI * 1e-9 * max(1e-6, above * low / (above + low)));
+  };
+};
+
+//-----------------------------------`(wu.)powerAmplifier`----------------------------------
+// The power amplifier, as an environment: a push-pull stage that saturates at its rails, in a loop of feedback.
+// Where one output transistor hands over to the other it has nearly no gain; the feedback hides it, less so for a
+// quiet sound. `powerAmplifier.stage` runs it.
+//
+// This function is faust-rs only.
+//
+// #### Usage
+//
+// ```
+// _ : powerAmplifier.stage(fs) : _
+// ```
+//
+// Where:
+//
+// * `fs`: the rate at which it runs, in Hz
+//
+// The input is in volts; the output is 1 at the rails. The gain is 69 for a small sound.
+//
+// | Field | Unit | |
+// | --- | --- | --- |
+// | `gain` | ratio | without feedback |
+// | `rail` | V | the most that it gives |
+// | `crossover`, `idle` | V, ratio | the width of the zone between the two transistors, and what is left of the gain there |
+// | `R1`, `R2`, `C` | ohm, ohm, F | the feedback |
+//
+// #### Test
+//
+// ```
+// os = library("oscillators.lib");
+// wu = library("wurli.lib");
+// powerAmplifier_test = 0.1 * os.osc(440) : wu.powerAmplifier.stage(48000);
+// ```
+//------------------------------------------------------------------------------------------
+declare powerAmplifier author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare powerAmplifier license "GPL-3.0-or-later";
+powerAmplifier = environment {
+  gain = 19000;                      // open loop
+  rail = 22;                         // V
+  crossover = 0.013;                 // V: under this, one of the output transistors hands over to the other
+  idle = 0.1;                        // what is left of the gain there
+  R1 = 220; R2 = 15000; C = 22e-6;   // the feedback
+
+  stage(fs) = (tick ~ (_, _)) : (!, !, /(rail)) with {
+    k = 2 * fs * C;
+    b0 = (1 + R1 * k) / (1 + (R1 + R2) * k);
+    b1 = (1 - R1 * k) / (1 + (R1 + R2) * k);
+    a1 = (1 - (R1 + R2) * k) / (1 + (R1 + R2) * k);
+    tick(y1, back1, x) = y, b0 * y + kept, y with {
+      kept = b1 * y1 - a1 * back1;
+      linear = aa.clip(1e-6 - rail, rail - 1e-6, (x - kept) * gain / (1 + gain * b0));
+      y = (8, ba.time, linear, x - kept) : _repeat(solve);
+    };
+    // Newton's method on the output, from what an amplifier without crossover would give.
+    solve(time, linear, x) = loop ~ _ with {
+      loop(last) = y - move, (abs(move) >= max(1e-6, 8 * rail * ma.EPSILON)) with {
+        y = ba.if(time != time', linear, last);
+        v = gain * (x - b0 * y);
+        near = exp(0 - _sq(v / crossover));
+        part = idle + (1 - idle) * (1 - near);
+        out = ma.tanh(v * part / rail);
+        slope = (1 - out * out) * (part + (1 - idle) * 2 * _sq(v / crossover) * near);
+        move = (y - rail * out) / (1 + gain * b0 * slope);
+      };
+    };
+  };
+};
+
+//-----------------------------------`(wu.)speaker`-----------------------------------------
+// The speaker of the piano: its suspension bends a large motion, its coil heats and gives less, its band is narrow.
+//
+// #### Usage
+//
+// ```
+// _ : speaker(c) : _
+// ```
+//
+// Where:
+//
+// * `c`: from 0, a speaker that does nothing, to 1, the one of the instrument: 30 Hz to 5.5 kHz
+//
+// #### Test
+//
+// ```
+// os = library("oscillators.lib");
+// wu = library("wurli.lib");
+// speaker_test = 0.5 * os.osc(440) : wu.speaker(1);
+// ```
+//------------------------------------------------------------------------------------------
+declare speaker author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare speaker license "GPL-3.0-or-later";
+speaker(c, x) = ba.if(c < 0.001, x, x : bent : ma.tanh : *(cooled) : fi.svf.hp(20 * pow(1.5, c), 0.75) : fi.svf.lp(min(0.499 * ma.SR, 20000 * pow(0.275, c)), 0.707)) with {
+  bent(x) = x * (1 + 0.2 * c * x + 0.6 * c * x * x) / (1 + 0.8 * c);
+  heat = x * x : si.smooth(1 - 1 / (5 * ma.SR));
+  cooled = 1 / (1 + 2 * c * sqrt(heat));
+};
+
+// `circuit(fs)` run twice as fast when the sampling rate is under 88.2 kHz, between two half-band filters made of all-pass
+// ones. Its first input is the sound, the next ones are the controls: they keep their value for the two ticks.
+_oversampled(circuit, controls, x) = ba.if(twice, 0.5 * (first(early) + (second(late))'), late) with {
+  twice = ma.SR < 88200;
+  first = seq(i, 3, allpass(_nth(i, (0.036681502163648, 0.24803092158011, 0.64318462013648))));
+  second = seq(i, 3, allpass(_nth(i, (0.11037763476868, 0.42039930419088, 0.85464011270192))));
+  allpass(c) = fi.tf1(c, 1, c);
+  ticks = (1 + twice, twice, x, first(x), second(x), ma.SR * (1 + twice), controls) : ondemand(run) with {
+    run(twice, x, a, b, fs) = ba.if(twice, ba.if(ba.time & 1, b, a), x), si.bus(outputs(controls)) : circuit(fs) <: _', _;
+  };
+  early = _out(0, ticks);
+  late = _out(1, ticks);
+};
+
+//-----------------------------------`(wu.)amplifier`---------------------------------------
+// All that the reeds go through: the preamplifier and its vibrato, the volume, the power amplifier and the
+// speaker. The circuits run at twice the sampling rate when it is under 88.2 kHz.
+//
+// This function is faust-rs only.
+//
+// #### Usage
+//
+// ```
+// _ : amplifier(volume, depth, character) : _
+// ```
+//
+// Where:
+//
+// * `volume`: the "Volume" knob, from 0 to 1
+// * `depth`: the "Vibrato" knob, from 0 to 1
+// * `character`: how much of the speaker is heard, from 0 to 1
+//
+// The three are smoothed here, in 5 ms.
+//
+// #### Example
+//
+// ```
+// // three notes and their amplifier
+// wu = library("wurli.lib");
+// note(key) = wu.reed.voice(key, 0.7, button("chord"), 0, 0) : _, !;
+// process = note(48), note(55), note(64) :> wu.amplifier(0.8, 0.5, 0.3);
+// ```
+//
+// #### Test
+//
+// ```
+// os = library("oscillators.lib");
+// wu = library("wurli.lib");
+// amplifier_test = 0.01 * os.osc(440) : wu.amplifier(0.8, 0.5, 0.3);
+// ```
+//------------------------------------------------------------------------------------------
+declare amplifier author "Grame, after OpenWurli by hal0zer0 and its JSFX port by chmaha";
+declare amplifier license "GPL-3.0-or-later";
+amplifier(volume, depth, character) = _oversampled(circuit, (smooth(volume), smooth(depth))) : speaker(smooth(character)) : *(ba.db2linear(14)) with {
+  smooth = ba.line(max(1, int(0.005 * ma.SR)));
+  circuit(fs, x, volume, depth) = x : preamplifier.stage(fs, max(1000, vibrato(fs, aa.clip(0, 1, depth)))) : volumeControl(fs, volume)
+      : powerAmplifier.stage(fs);
+};

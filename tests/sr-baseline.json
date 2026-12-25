@@ -1,0 +1,9 @@
+{
+ "comment": "Accepted deviations of `python -m faustcheck sr`, each with its reason.",
+ "accepted": {
+  "amplifier": {
+   "spectrum": "this program gets a sound of full scale here, 40 dB above what the reeds give: the transistors are far out of the range where seven steps of the original's solver are enough. The same amplifier at the level of the reeds, tests/amplifier_level.dsp, passes.",
+   "level": "this program gets a sound of full scale here, 40 dB above what the reeds give: the transistors are far out of the range where seven steps of the original's solver are enough. The same amplifier at the level of the reeds, tests/amplifier_level.dsp, passes."
+  }
+ }
+}

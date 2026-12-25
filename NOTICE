@@ -1,0 +1,45 @@
+Faust Wurli, a Faust port of Wurly Bird and OpenWurli
+https://github.com/sletz/faust-wurli
+
+Copyright (C) 2026 Stéphane Letz (GRAME), for the port and what it adds.
+Copyright (C) 2026 hal0zer0, for OpenWurli, the model of the instrument:
+https://github.com/hal0zer0/openwurli
+Copyright (C) 2026 Melange Contributors, for the solvers of its circuits:
+https://github.com/hal0zer0/melange
+Copyright (C) 2026 chmaha, for Wurly Bird, the JSFX version of OpenWurli:
+https://github.com/chmaha/DSP-Ports-JSFX
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version (SPDX: GPL-3.0-or-later). It is distributed in the hope that it will
+be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the file LICENSE, or
+https://www.gnu.org/licenses/.
+
+The port is a modified version of Wurly Bird 1.1 (the commit of
+reference/UPSTREAM_COMMIT), itself translated from OpenWurli 0.9.0. It was made
+in December 2026: the signal processing rewritten in Faust (dsp/), part of the
+tables converted (dsp/wurlitables.lib), a new plugin (plugin/) and a new web
+page (web/).
+
+The loop with an exit of dsp/wurli.lib (_repeat) comes from faust-diff-ts808,
+https://github.com/sletz/faust-diff-ts808, Copyright (c) 2026 Stéphane Letz,
+MIT license.
+
+make parity downloads DSP-Ports-JSFX and ysfx (Apache License 2.0,
+https://github.com/JoepVanlier/ysfx) to run the original. Neither is in this
+repository, nor in the plugin.
+
+"Wurlitzer" names the instrument that is modelled. This project is not
+affiliated with the owners of this trademark, nor endorsed by them.
+
+The binaries of the plugin also contain:
+
+- iPlug2, Copyright (C) the iPlug 2 Developers (zlib-like license), with the
+  libraries it includes, among them NanoVG and MetalNanoVG (zlib), RtAudio and
+  RtMidi (MIT): https://github.com/iPlug2/iPlug2
+- the VST3 SDK, Copyright (C) Steinberg Media Technologies GmbH (MIT license).
+  VST is a trademark of Steinberg Media Technologies GmbH.
+- CLAP and clap-helpers, Copyright (C) Alexandre Bique (MIT license).
+- the Roboto font, Copyright (C) Google (Apache License 2.0).

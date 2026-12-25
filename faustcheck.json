@@ -1,0 +1,49 @@
+{
+  "includes": [
+    "dsp"
+  ],
+  "faustprobe": "rust",
+  "cases": [
+    {
+      "dsp": "dsp/reed.dsp",
+      "options": {
+        "pitch": {
+          "notes": "33,45,57,69,81,93"
+        },
+        "clicks": {
+          "controls": "/pedal$"
+        }
+      }
+    },
+    {
+      "dsp": "dsp/amplifier.dsp"
+    },
+    {
+      "dsp": "tests/amplifier_level.dsp"
+    }
+  ],
+  "options": {
+    "extremes": {
+      "faust": "faust-rs"
+    },
+    "jumps": {
+      "faust": "faust-rs"
+    },
+    "reinit": {
+      "faust": "faust-rs"
+    },
+    "long": {
+      "faust": "faust-rs"
+    },
+    "sr": {
+      "faust": "faust-rs"
+    },
+    "precision": {
+      "faust": "faust-rs"
+    }
+  },
+  "baselines": {
+    "sr": "tests/sr-baseline.json",
+    "precision": "tests/precision-baseline.json"
+  }
+}
