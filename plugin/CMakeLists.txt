@@ -76,3 +76,8 @@ foreach(target ${targets})
     endif()
   endif()
 endforeach()
+
+# On Windows the linker writes FaustWurli.lib and FaustWurli.exp for the VST3 and for the CLAP: each one has its folder, for they are linked at the same time.
+foreach(format vst3 clap)
+  set_target_properties(FaustWurli-${format} PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/link/${format}")
+endforeach()
